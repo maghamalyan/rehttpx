@@ -124,23 +124,35 @@ def get_cache_key(
         key_parts.append(url_part)
 
     # Handle query parameters
-    if normalize_query:
-        combined_params = {}
+    combined_params = {}
+    # Get parameters from URL query string (preserve order with parse_qsl)
+    url_params_list = parse_qsl(parsed_url.query, keep_blank_values=True)
+    if url_params_list:
+        # Use list of tuples for url params to preserve order
+        combined_params.update(dict(url_params_list)) # Convert to dict for update logic
 
-        # Get parameters from URL query string
-        url_params = dict(parse_qsl(parsed_url.query))
-        if url_params:
-            combined_params.update(url_params)
+    request_params_list = []
+    if request.params:
+        # Use request.params which should preserve order (Python 3.7+)
+        # Update combined_params dict (overwriting duplicates from URL query)
+        combined_params.update(request.params)
+        # Also store as list for potential non-normalized use
+        request_params_list = list(request.params.items())
 
-        # Add params from request.params if present (takes precedence)
-        if request.params:
-            combined_params.update(request.params)
-
-        # Only add to key parts if we have parameters
-        if combined_params:
-            # Sort params to ensure consistent keys
+    # Only add parameter part to key if there are parameters
+    if combined_params:
+        if normalize_query:
+            # Sort params by key to ensure consistent keys when normalized
             sorted_params = sorted(combined_params.items())
             key_parts.append(json.dumps(sorted_params))
+        else:
+            # Use parameters preserving original order as much as possible
+            # Prioritize request.params order if it was provided
+            if request_params_list:
+                key_parts.append(json.dumps(request_params_list))
+            # Otherwise, use the order from the URL query string
+            elif url_params_list:
+                key_parts.append(json.dumps(url_params_list))
 
     # Handle request headers
     if include_headers and request.headers:

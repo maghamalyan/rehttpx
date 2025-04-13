@@ -17,6 +17,7 @@ thread-safe and asyncio-safe implementations for concurrent applications.
 import asyncio
 import logging
 import time
+import threading
 from enum import Enum
 from typing import ClassVar, Dict, Optional
 
@@ -120,52 +121,36 @@ class GlobalCircuitBreakerManager:
     Manages circuit breaker state across client instances.
 
     This class implements a singleton pattern for managing circuit breakers,
-    ensuring consistent state tracking across different parts of the application.
-    It uses asyncio primitives for thread safety in asynchronous contexts.
+    ensuring that the same set of breaker states is shared across different
+    parts of an application or multiple client instances using the same manager.
 
-    The manager maintains two levels of circuit breakers:
-    1. Client-level circuit breakers: One per client instance
-    2. Host-level circuit breakers: One per host within each client context
+    It supports creating and retrieving circuit breakers scoped either per client
+    instance or per host within a client context.
 
-    All access to circuit breakers is properly synchronized using asyncio locks
-    to prevent race conditions during concurrent access.
+    The singleton implementation is designed to be safe for both synchronous
+    and asynchronous environments.
     """
 
-    # Class variables for singleton pattern
     _instance: ClassVar[Optional["GlobalCircuitBreakerManager"]] = None
-    _init_lock: ClassVar[asyncio.Lock] = (
-        asyncio.Lock()
-    )  # Asyncio lock for async-safe singleton creation
-    _initialized: ClassVar[bool] = (
-        False  # Flag to indicate if the manager has been initialized yet
-    )
-    _clients_lock: asyncio.Lock  # Lock for client-level access
-    _client_host_locks: Dict[
-        str, asyncio.Lock
-    ]  # Locks per client for host-level access
-    _client_breakers: Dict[str, CircuitBreaker]  # Circuit breakers per client
-    _host_breakers: Dict[
-        str, Dict[str, CircuitBreaker]
-    ]  # Circuit breakers per host within a client context
+    _instance_lock = threading.Lock()  # Use threading.Lock for thread-safe singleton
+    _initialized: bool = False
 
-    def __new__(cls):
+    def __new__(cls) -> "GlobalCircuitBreakerManager":
         """
-        Create a singleton instance using an async-friendly approach.
+        Create a singleton instance using a thread-safe approach.
 
-        This implementation uses a double-checked locking pattern that works
-        safely in both synchronous and asynchronous contexts.
+        This implementation uses a double-checked locking pattern.
         """
-        # Fast path - check if instance already exists
-        if cls._instance is not None:
-            return cls._instance
-
-        # Create the instance if it doesn't exist yet
-        instance = super(GlobalCircuitBreakerManager, cls).__new__(cls)
-
-        # Store instance before initialization
-        cls._instance = instance
-
-        return instance
+        if cls._instance is None:
+            with cls._instance_lock:
+                # Double-check inside the lock
+                if cls._instance is None:
+                    logger.debug("Creating new GlobalCircuitBreakerManager instance")
+                    cls._instance = super().__new__(cls)
+                    # Ensure __init__ is called only once after instance creation
+                    cls._instance._initialized = False
+                    cls._instance.__init__()
+        return cls._instance
 
     def __init__(self) -> None:
         """
@@ -173,8 +158,8 @@ class GlobalCircuitBreakerManager:
 
         This is designed to be safely called multiple times due to the singleton pattern.
         """
-        # Only initialize once
-        if hasattr(self, "_initialized") and self._initialized:
+        # Prevent re-initialization
+        if self._initialized:
             return
 
         # Circuit breaker state per client instance
@@ -182,12 +167,12 @@ class GlobalCircuitBreakerManager:
         # Circuit breaker state per host within a client context
         self._host_breakers: Dict[str, Dict[str, CircuitBreaker]] = {}
 
-        # Single global lock for client breaker access
+        # Single global lock for client breaker access (using asyncio.Lock)
         self._clients_lock = asyncio.Lock()
-        # Locks per client for accessing client-specific host breakers
+        # Locks per client for accessing client-specific host breakers (using asyncio.Lock)
         self._client_host_locks: Dict[str, asyncio.Lock] = {}
 
-        self.__class__._initialized = True
+        self._initialized = True
 
         logger.debug("GlobalCircuitBreakerManager initialized")
 
