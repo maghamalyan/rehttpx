@@ -129,7 +129,9 @@ def get_cache_key(
     url_params_list = parse_qsl(parsed_url.query, keep_blank_values=True)
     if url_params_list:
         # Use list of tuples for url params to preserve order
-        combined_params.update(dict(url_params_list)) # Convert to dict for update logic
+        combined_params.update(
+            dict(url_params_list)
+        )  # Convert to dict for update logic
 
     request_params_list = []
     if request.params:

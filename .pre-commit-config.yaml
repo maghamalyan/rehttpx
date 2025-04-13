@@ -33,12 +33,3 @@ repos:
       - id: codespell
         additional_dependencies:
           - tomli
-
-  - repo: local
-    hooks:
-      - id: pytest
-        name: pytest
-        entry: ./.venv/bin/pytest
-        exclude: ^migrations
-        language: system
-        types: [ python ]

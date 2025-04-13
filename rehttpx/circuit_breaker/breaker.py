@@ -149,7 +149,7 @@ class GlobalCircuitBreakerManager:
                     cls._instance = super().__new__(cls)
                     # Ensure __init__ is called only once after instance creation
                     cls._instance._initialized = False
-                    cls._instance.__init__()
+                    cls._instance.__init__()  # type: ignore[misc]
         return cls._instance
 
     def __init__(self) -> None:

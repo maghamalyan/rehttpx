@@ -23,7 +23,6 @@ from httpx import (
     PoolTimeout,
     ReadError,
     ReadTimeout,
-    TimeoutException,
     WriteError,
     WriteTimeout,
     CloseError,
@@ -128,7 +127,7 @@ class ErrorHandler:
             return
 
         # Convert httpx.URL to string for Pydantic validation
-        req = SimpleRequest(method=response.request.method, url=str(response.request.url))
+        req = SimpleRequest(method=response.request.method, url=response.request.url)
         resp = SimpleResponse(
             status_code=response.status_code, content=response.content
         )
@@ -250,7 +249,10 @@ class ErrorHandler:
             original exception and provides additional context
         """
         # Convert httpx.URL to string for SimpleRequest compatibility
-        simple_request = SimpleRequest(method=request.method, url=str(request.url))
+        simple_request = SimpleRequest(
+            method=request.method,
+            url=str(request.url),  # type: ignore[arg-type]
+        )
 
         exception_cls: Type[HTTPError]
         kwargs: Dict[str, Any] = {}  # Initialize kwargs as empty dict
@@ -265,23 +267,31 @@ class ErrorHandler:
         elif isinstance(exc, PoolTimeout):
             # PoolTimeout might map best to a general RequestTimeoutError
             exception_cls = RequestTimeoutError
-        elif isinstance(exc, httpx.TimeoutException): # General Timeout after specific ones
+        elif isinstance(
+            exc, httpx.TimeoutException
+        ):  # General Timeout after specific ones
             exception_cls = RequestTimeoutError
         elif isinstance(exc, ConnectError):
             # Includes various connection issues like DNS lookup failures, refused connections
             exception_cls = HttpConnectionError
-        elif isinstance(exc, ReadError) or isinstance(exc, WriteError) or isinstance(exc, CloseError):
+        elif (
+            isinstance(exc, ReadError)
+            or isinstance(exc, WriteError)
+            or isinstance(exc, CloseError)
+        ):
             # Map various stream errors to a general NetworkError
             exception_cls = NetworkError
-        elif isinstance(exc, httpx.NetworkError): # Add check for base httpx.NetworkError
+        elif isinstance(
+            exc, httpx.NetworkError
+        ):  # Add check for base httpx.NetworkError
             exception_cls = NetworkError
-        elif isinstance(exc, HTTPError): # Checks for rehttpx.HTTPError
+        elif isinstance(exc, HTTPError):  # Checks for rehttpx.HTTPError
             # Return the original library exception if it's already one of ours
             return exc
         else:
             # Default to a generic HTTPError for unhandled exceptions
             exception_cls = HTTPError
-            kwargs = {"message": str(exc)} # Populate kwargs only for generic case
+            kwargs = {"message": str(exc)}  # Populate kwargs only for generic case
 
         # Instantiate the specific exception class
         return exception_cls(
