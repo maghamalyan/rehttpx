@@ -1,0 +1,47 @@
+[project]
+name = "rehttpx"
+version = "0.1.0"
+description = "A modern, async-first HTTP client library built on httpx with middleware architecture, resilience features, and comprehensive error handling."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.28.1",
+    "pydantic>=2.11.3",
+]
+
+[project.optional-dependencies]
+redis = [
+    "redis[hiredis]>=5.2.1",
+]
+docs = [
+    "markdown-callouts>=0.4.0",
+    "markdown-include>=0.8.1",
+    "mkdocs-autorefs>=1.4.1",
+    "mkdocs-exclude>=1.0.2",
+    "mkdocs-material[imaging]>=9.6.11",
+    "mkdocs-minify-plugin>=0.8.0",
+    "mkdocstrings>=0.29.1",
+    "mkdocstrings-python>=1.16.10",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=1.15.0",
+    "pytest>=8.3.5",
+    "pytest-asyncio>=0.26.0",
+    "ruff>=0.11.5",
+]
+
+[tool.pytest.ini_options]
+testpaths = [
+    "tests"
+]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.mypy]
+python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false

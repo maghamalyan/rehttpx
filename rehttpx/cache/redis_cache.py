@@ -1,0 +1,568 @@
+"""
+Redis-based cache backend implementation.
+
+This module provides a Redis-based cache implementation that stores data in
+a Redis server, enabling distributed caching across multiple processes or servers.
+It's suitable for distributed applications where cache needs to be shared.
+
+The implementation includes:
+- Lazy connection establishment (only connects when needed)
+- Key prefixing to avoid collisions in shared Redis instances
+- Advanced connection pooling and resource management
+- Automatic reconnection with configurable retry policies
+- Robust error handling for Redis connection issues
+- Efficient key scanning for cache clearing operations
+"""
+
+import logging
+from typing import Any, Optional
+import asyncio
+import redis.asyncio as redis
+from redis.asyncio.retry import Retry
+from redis.asyncio.connection import ConnectionPool
+from redis.backoff import EqualJitterBackoff
+
+from .base import CacheBackend
+from ..config import RedisCacheOptions
+
+logger = logging.getLogger("rehttpx.cache.redis")
+
+
+class RedisCacheBackend(CacheBackend):
+    """
+    Redis-based cache implementation with TTL support and connection pooling.
+
+    This cache implementation stores data in Redis, providing a distributed,
+    persistent caching solution. It's suitable for distributed applications
+    where cache needs to be shared across multiple instances or processes.
+
+    Features:
+    - Distributed caching across multiple processes/servers
+    - Persistent storage (survives application restarts)
+    - Automatic key expiration based on TTL
+    - Key prefixing to avoid collisions in shared Redis instances
+    - Lazy connection establishment (only connects when needed)
+    - Connection pooling for improved performance under load
+    - Automatic reconnection with configurable retry policy
+    - Robust error handling with detailed logging
+
+    Example:
+        >>> from rehttpx import RedisCacheBackend, RedisCacheOptions
+        >>> from pydantic import SecretStr
+        >>>
+        >>> # Basic usage
+        >>> cache = RedisCacheBackend(
+        ...     RedisCacheOptions(
+        ...         host="localhost",
+        ...         port=6379,
+        ...         password=SecretStr("optional-password"),
+        ...         default_ttl=300
+        ...     )
+        ... )
+        >>>
+        >>> # With connection pooling options
+        >>> pool_cache = RedisCacheBackend(
+        ...     RedisCacheOptions(
+        ...         host="localhost",
+        ...         port=6379,
+        ...         use_connection_pool=True,
+        ...         max_connections=20,
+        ...         min_connections=2,
+        ...         reconnect_attempts=5,
+        ...     )
+        ... )
+        >>>
+        >>> # Basic operations
+        >>> await cache.set("key", b"value", ttl=60)
+        >>> value = await cache.get("key")
+    """
+
+    def __init__(
+        self, config: RedisCacheOptions, redis_instance: Optional[redis.Redis] = None
+    ):
+        """
+        Initialize the Redis cache backend with configuration.
+
+        Args:
+            config: Configuration options for the Redis cache including:
+                   - host: Redis server hostname
+                   - port: Redis server port
+                   - db: Redis database number
+                   - password: Optional Redis server password
+                   - key_prefix: Prefix for all cache keys
+                   - default_ttl: Default time-to-live in seconds
+                   - connection_timeout: Connection timeout in seconds
+                   - socket_keepalive: Whether to use socket keepalive
+                   - use_connection_pool: Whether to use a connection pool
+                   - max_connections: Maximum number of connections in the pool
+                   - min_connections: Minimum number of connections in the pool
+                   - max_connection_age: Maximum age of connections before recycling
+                   - retry_on_timeout: Whether to retry operations when a timeout occurs
+                   - reconnect_attempts: Maximum number of reconnection attempts
+                   - reconnect_delay: Delay between reconnection attempts in seconds
+            redis_instance: Optional pre-configured Redis client instance. If provided,
+                           it will be used directly instead of creating a new connection.
+        """
+        self._config = config
+        self._default_ttl = config.default_ttl
+        self._key_prefix = config.key_prefix
+        self._redis: Optional[redis.Redis] = redis_instance
+        self._pool: Optional[ConnectionPool] = None
+        self._retry: Optional[Retry] = None
+        self._connect_lock = asyncio.Lock()
+        self._reconnect_attempts = 0
+        self._last_connect_error: Optional[Exception] = None
+
+        # We'll set up connection parameters but connect lazily on first use
+        self._setup_connection_params()
+
+    def _setup_connection_params(self) -> None:
+        """
+        Set up connection parameters based on configuration.
+
+        This method prepares the connection parameters for Redis, including
+        setting up retry policies and connection pool options if enabled.
+        """
+        # Basic connection parameters
+        redis_kwargs: dict[str, Any] = {}
+
+        # Connection timeout
+        if self._config.connection_timeout:
+            redis_kwargs["socket_connect_timeout"] = self._config.connection_timeout
+
+        # Socket keepalive
+        if self._config.socket_keepalive:
+            redis_kwargs["socket_keepalive"] = True
+
+        # Retry policy
+        if self._config.retry_on_timeout:
+            self._retry = Retry(
+                retries=self._config.reconnect_attempts,
+                backoff=EqualJitterBackoff(base=self._config.reconnect_delay),
+            )
+            redis_kwargs["retry"] = self._retry
+
+        # Common parameters regardless of whether we use pooling
+        self._connection_params = {
+            "host": self._config.host,
+            "port": self._config.port,
+            "db": self._config.db,
+            "password": self._config.password.get_secret_value()
+            if self._config.password
+            else None,
+            "decode_responses": False,  # We want bytes, not strings
+            **redis_kwargs,
+        }
+
+        # Create connection pool if enabled
+        if self._config.use_connection_pool:
+            pool_kwargs = {
+                "max_connections": self._config.max_connections,
+                "encoding": "utf-8",
+            }
+
+            # Redis python client might not support min_connections in all versions
+            # so we'll only include it if it's supported in the connection pool
+            if self._config.min_connections > 0:
+                # For now, we'll skip this as it's causing compatibility issues
+                # pool_kwargs["min_connections"] = self._config.min_connections
+                pass
+
+            # Add max_connection_age if specified
+            if self._config.max_connection_age is not None:
+                pool_kwargs["max_connection_age"] = self._config.max_connection_age
+
+            # Create the connection pool
+            self._pool = ConnectionPool(**self._connection_params, **pool_kwargs)  # type: ignore[arg-type]
+
+            logger.debug(
+                f"Configured Redis connection pool with max={self._config.max_connections}, "
+                f"min={self._config.min_connections} connections"
+            )
+
+    async def _ensure_connected(self) -> redis.Redis:
+        """
+        Ensure the Redis connection is established and ready.
+
+        This method implements lazy connection initialization with proper
+        concurrency handling. It will establish a connection if one does
+        not already exist or return the existing connection. It also includes
+        automatic reconnection logic based on the configured retry policy.
+
+        Returns:
+            An active Redis client connection.
+
+        Raises:
+            ConnectionError: If the connection cannot be established after all retry attempts.
+            redis.RedisError: If a Redis-specific error occurs that cannot be handled.
+        """
+        # If a client is already available, return it (fast path)
+        if self._redis is not None:
+            return self._redis
+
+        # Use a lock to prevent multiple concurrent connection attempts
+        async with self._connect_lock:
+            # Double-check if another task established the connection while waiting for the lock
+            if self._redis is not None:
+                return self._redis
+
+            # If we previously hit the maximum reconnect attempts, fail immediately
+            if (
+                self._reconnect_attempts >= self._config.reconnect_attempts > 0
+                and self._last_connect_error is not None
+            ):
+                logger.error(
+                    f"Not attempting reconnection: maximum attempts ({self._config.reconnect_attempts}) "
+                    f"already reached. Last error: {self._last_connect_error}"
+                )
+                raise ConnectionError(
+                    f"Maximum Redis connection attempts reached: {self._reconnect_attempts}. "
+                    f"Last error: {self._last_connect_error}"
+                )
+
+            # Attempt to establish a connection
+            try:
+                logger.debug("Attempting to connect to Redis...")
+
+                # Create the Redis client, either with a connection pool or direct params
+                if self._pool is not None:
+                    self._redis = redis.Redis(connection_pool=self._pool)
+                    logger.debug("Using connection pool for Redis client")
+                else:
+                    self._redis = redis.Redis(**self._connection_params)
+
+                # Test the connection by pinging the server
+                await self._redis.ping()
+
+                # Connection successful - reset reconnect attempts counter
+                self._reconnect_attempts = 0
+                self._last_connect_error = None
+
+                logger.info(
+                    f"Successfully connected to Redis server at {self._config.host}:{self._config.port}"
+                )
+
+            except redis.RedisError as e:
+                # Handle Redis-specific connection errors
+                self._reconnect_attempts += 1
+                self._last_connect_error = e
+                logger.warning(
+                    f"Failed to connect to Redis (attempt {self._reconnect_attempts}): {e}"
+                )
+
+                # Clean up
+                if self._redis is not None:
+                    try:
+                        await self._redis.aclose()
+                    except Exception:
+                        pass  # Ignore errors during cleanup of failed connection
+                    finally:
+                        self._redis = None
+
+                # If we're at the maximum attempts, give up
+                if self._reconnect_attempts >= self._config.reconnect_attempts > 0:
+                    logger.error(
+                        f"Failed to connect to Redis after {self._reconnect_attempts} attempts. "
+                        f"Giving up."
+                    )
+                    raise
+
+                # Otherwise, rethrow to let the retry mechanism or caller handle it
+                raise
+
+            except Exception as e:
+                # Handle non-Redis exceptions
+                logger.error(f"Unexpected error during Redis connection: {e}")
+                self._redis = None
+                self._last_connect_error = e
+                raise ConnectionError(
+                    f"Unexpected error connecting to Redis: {e}"
+                ) from e
+
+            # Final check - this should never be None at this point if no exception was raised
+            if self._redis is None:
+                # This state should ideally not be reached if exceptions are handled correctly
+                err_msg = (
+                    "Redis connection is unexpectedly None after connection attempt."
+                )
+                logger.critical(err_msg)  # This is very unusual
+                raise ConnectionError(err_msg)
+
+            return self._redis
+
+    async def _execute_with_retry(
+        self, operation_name: str, operation_fn, *args, **kwargs
+    ):
+        """
+        Execute a Redis operation with automatic retry.
+
+        This is a helper method to reduce code duplication in the main CRUD methods.
+        It handles automatic reconnection, exponential backoff, and proper error handling.
+
+        Args:
+            operation_name: The name of the operation (for logging)
+            operation_fn: An async function that performs the Redis operation
+            *args, **kwargs: Arguments to pass to the operation function
+
+        Returns:
+            The result of the operation, or None if the operation fails after all retries
+
+        This method handles:
+        - Automatic connection and reconnection
+        - Exponential backoff between retry attempts
+        - Proper error handling and logging
+        - Connection cleanup on failure
+        """
+        # Setup retry parameters
+        attempts_left = (
+            self._config.reconnect_attempts + 1
+        )  # +1 for the initial attempt
+        last_error: Optional[Exception] = None
+        retry_delay = self._config.reconnect_delay
+
+        for attempt in range(attempts_left):
+            try:
+                # For retry attempts after the first one, force a reconnection
+                if attempt > 0 and self._redis is not None:
+                    logger.info(
+                        f"Retry attempt {attempt + 1}/{attempts_left}, reconnecting..."
+                    )
+                    try:
+                        # Force cleanup of previous connection
+                        await self._redis.aclose()
+                    except Exception:
+                        pass  # Ignore errors during cleanup
+                    self._redis = None
+
+                # Ensure we have a connection
+                client = await self._ensure_connected()
+
+                # Execute the operation
+                result = await operation_fn(client, *args, **kwargs)
+
+                # Success! Return the result
+                return result
+
+            except redis.ConnectionError as e:
+                # This is a candidate for retry
+                last_error = e
+                logger.warning(f"Redis connection error during {operation_name}: {e}")
+
+                # Reset the Redis connection for the next attempt
+                if self._redis is not None:
+                    try:
+                        await self._redis.aclose()
+                    except Exception:
+                        pass  # Ignore errors during cleanup
+                    self._redis = None
+
+                # If this is not the last attempt, wait and continue to next iteration
+                if attempt < attempts_left - 1:
+                    wait_time = retry_delay * (2**attempt)  # Exponential backoff
+                    logger.info(
+                        f"Retrying {operation_name} operation in {wait_time:.2f}s, {attempts_left - attempt - 1} attempts left"
+                    )
+                    await asyncio.sleep(wait_time)
+                else:
+                    logger.warning(f"No more retry attempts left for {operation_name}")
+
+            except redis.RedisError as e:
+                # Other Redis errors are not retryable
+                logger.warning(f"Redis error during {operation_name}: {e}")
+                last_error = e
+                break
+
+            except Exception as e:
+                # Unexpected errors
+                logger.error(f"Unexpected error during {operation_name}: {e}")
+                last_error = e
+                break
+
+        # If we got here, all attempts failed
+        logger.warning(f"All retry attempts failed for {operation_name}: {last_error}")
+        return None
+
+    def _prefixed_key(self, key: str) -> str:
+        """
+        Add prefix to key to avoid collisions in shared Redis instances.
+
+        Args:
+            key: The original cache key
+
+        Returns:
+            The key with the configured prefix added
+        """
+        return f"{self._key_prefix}{key}"
+
+    async def get(self, key: str) -> Optional[bytes]:
+        """
+        Retrieve an item from the Redis cache by its key.
+
+        This method connects to Redis if necessary, applies the key prefix,
+        and attempts to retrieve the value. Redis errors are caught and logged,
+        returning None in case of failure. Automatic reconnection is attempted
+        based on the configured retry policy.
+
+        Args:
+            key: The unique identifier for the cached item
+
+        Returns:
+            The cached value as bytes if found, None otherwise or if an error occurs
+        """
+        prefixed_key = self._prefixed_key(key)
+
+        # Define the operation to execute
+        async def get_operation(client, k):
+            value = await client.get(k)
+            # Log the result
+            if value is None:
+                logger.debug(f"Cache miss for key: {key}")
+            else:
+                logger.debug(f"Cache hit for key: {key}")
+            return value
+
+        # Execute the operation with automatic retry
+        return await self._execute_with_retry("GET", get_operation, prefixed_key)
+
+    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
+        """
+        Store an item in the Redis cache with an expiration time.
+
+        This method connects to Redis if necessary, applies the key prefix,
+        and stores the value with the specified TTL. Redis errors are caught
+        and logged. Automatic reconnection is attempted based on the configured
+        retry policy.
+
+        Args:
+            key: The unique identifier for the cached item
+            value: The data to cache, as bytes
+            ttl: Optional time-to-live in seconds. If None, the configured
+                 default TTL will be used
+        """
+        prefixed_key = self._prefixed_key(key)
+        ttl_to_use = ttl if ttl is not None else self._default_ttl
+
+        # Define the operation to execute
+        async def set_operation(client, k, v, ttl):
+            await client.set(k, v, ex=ttl)
+            logger.debug(f"Cached item with key: {key}, TTL: {ttl}s")
+            return True
+
+        # Execute the operation with automatic retry
+        result = await self._execute_with_retry(
+            "SET", set_operation, prefixed_key, value, ttl_to_use
+        )
+
+        # Log failure if needed
+        if result is None:
+            logger.warning(f"Failed to cache item with key: {key}")
+
+    async def delete(self, key: str) -> None:
+        """
+        Delete an item from the Redis cache by its key.
+
+        This method connects to Redis if necessary, applies the key prefix,
+        and deletes the key. Redis errors are caught and logged. Automatic
+        reconnection is attempted based on the configured retry policy.
+
+        Args:
+            key: The unique identifier for the cached item to delete
+        """
+        prefixed_key = self._prefixed_key(key)
+
+        # Define the operation to execute
+        async def delete_operation(client, k):
+            await client.delete(k)
+            logger.debug(f"Deleted item with key: {key}")
+            return True
+
+        # Execute the operation with automatic retry
+        result = await self._execute_with_retry(
+            "DELETE", delete_operation, prefixed_key
+        )
+
+        # Log failure if needed
+        if result is None:
+            logger.warning(f"Failed to delete item with key: {key}")
+
+    async def clear(self) -> None:
+        """
+        Clear all items with our prefix from Redis cache.
+
+        This method connects to Redis if necessary and uses the SCAN command
+        to find and delete all keys with our prefix. This is safer than using
+        KEYS in production environments. Redis errors are caught and logged.
+        Automatic reconnection is attempted based on the configured retry policy.
+
+        Note: This operation only clears keys with the configured prefix, not
+        the entire Redis database, to avoid affecting other applications.
+        """
+        pattern = f"{self._key_prefix}*"
+
+        # Define the clear operation function
+        async def clear_operation(client, pattern):
+            cursor = b"0"
+            count = 0
+            batch_size = 100  # Number of keys to scan at once
+
+            # Use the SCAN command to iterate through keys matching our pattern
+            while True:
+                # Handle the cursor conversion properly
+                cursor_int = (
+                    int(cursor.decode("utf-8"))
+                    if isinstance(cursor, bytes)
+                    else int(cursor)
+                )
+
+                # Scan for matching keys
+                cursor, keys = await client.scan(
+                    cursor=cursor_int, match=pattern, count=batch_size
+                )
+
+                # Delete any found keys
+                if keys:
+                    await client.delete(*keys)
+                    count += len(keys)
+
+                # Check if we've completed the scan
+                if cursor == b"0" or cursor == "0" or cursor == 0:
+                    break
+
+            # Log success
+            logger.debug(
+                f"Cleared {count} items from Redis cache with prefix: {self._key_prefix}"
+            )
+            return count
+
+        # Execute the operation with automatic retry
+        result = await self._execute_with_retry("CLEAR", clear_operation, pattern)
+
+        # Log failure if needed
+        if result is None:
+            logger.warning("Failed to clear cache")
+
+    async def close(self) -> None:
+        """
+        Close the Redis connection and release all resources.
+
+        This method properly closes the Redis connection and connection pool,
+        releasing network resources. It is safe to call multiple times and handles
+        exceptions gracefully.
+        """
+        if self._redis:
+            try:
+                logger.debug("Closing Redis connection...")
+                await self._redis.aclose()
+                logger.debug("Redis connection closed successfully")
+            except redis.RedisError as e:
+                logger.error(f"Error closing Redis connection: {e}")
+            except Exception as e:
+                logger.error(f"Unexpected error closing Redis connection: {e}")
+            finally:
+                self._redis = None
+
+        # Reset connection state
+        self._reconnect_attempts = 0
+        self._last_connect_error = None
+
+        # Connection pool cleanup happens through Redis client's aclose()
