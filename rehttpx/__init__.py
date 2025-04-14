@@ -16,7 +16,10 @@ It aims to simplify building resilient HTTP clients for high-volume API integrat
 from .client import Client
 
 # Models
-from .models import Request, Response, Result, RequestMetrics
+from .models import RequestMetrics
+from .client.result import Result
+from .client.response import Response
+from .client.reuest import Request
 from .middleware.context import RequestContext
 
 # Configuration
@@ -105,9 +108,6 @@ __all__ = [
     "Client",
     "__version__",
     # Models
-    "Request",
-    "Response",
-    "Result",
     "RequestMetrics",
     # Config
     "ClientConfig",

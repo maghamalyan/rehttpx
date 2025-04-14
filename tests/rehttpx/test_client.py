@@ -12,8 +12,7 @@ from rehttpx.errors import (
     RequestTimeoutError,
     ConnectTimeoutError,
 )
-from rehttpx.models import Result
-from rehttpx import RequestContext
+from rehttpx import RequestContext, Result
 from rehttpx.middleware import Middleware
 from rehttpx.metrics import MetricsExporter, MetricsCollector
 from rehttpx.middleware.metrics import MetricsMiddleware

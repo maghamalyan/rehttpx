@@ -23,7 +23,8 @@ import logging
 
 from pydantic import ValidationError
 
-from .. import logging as http_logging, RequestContext
+from .. import logging as http_logging
+from .context import RequestContext
 from ..config import RateLimitConfig
 from ..errors.exceptions import SimpleRequest, RateLimitError, TokenBucketError
 from ..metrics import MetricKeys

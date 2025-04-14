@@ -21,7 +21,8 @@ preventing unnecessary load on a failing service and providing fast failure resp
 import logging
 import re
 
-from .. import logging as http_logging, RequestContext
+from .. import logging as http_logging
+from .context import RequestContext
 from ..circuit_breaker.breaker import CircuitBreaker, GlobalCircuitBreakerManager
 from ..config import CircuitBreakerConfig
 from ..errors import CircuitBreakerError, HTTPError

@@ -22,7 +22,7 @@ import time
 
 from ..config import MetricsConfig
 from ..metrics import MetricsCollector
-from .. import RequestContext
+from .context import RequestContext
 from .base import Middleware
 
 

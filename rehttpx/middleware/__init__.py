@@ -19,6 +19,7 @@ defined by DEFAULT_MIDDLEWARE_CHAIN, which specifies the standard order
 for the built-in middleware components.
 """
 
+from .context import RequestContext
 from .base import Middleware
 from .cache import CacheMiddleware
 from .circuit_breaker import CircuitBreakerMiddleware
@@ -36,6 +37,7 @@ DEFAULT_MIDDLEWARE_CHAIN = [
 ]
 
 __all__ = [
+    "RequestContext",
     "Middleware",
     "MetricsMiddleware",
     "RetryMiddleware",

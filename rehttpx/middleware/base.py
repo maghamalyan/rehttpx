@@ -14,7 +14,7 @@ after it is received, and handle exceptions that occur during processing.
 
 from abc import ABC
 
-from .. import RequestContext
+from .context import RequestContext
 
 
 class Middleware(ABC):

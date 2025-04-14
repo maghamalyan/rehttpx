@@ -23,10 +23,11 @@ from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Union
 import httpx
 from pydantic import BaseModel, HttpUrl
 from urllib.parse import urljoin
-from . import logging as http_logging, RequestContext
-from .cache import CacheBackend
-from .config import ClientConfig, MemoryCacheOptions, RedisCacheOptions, TimeoutConfig
-from .errors import (
+from .. import logging as http_logging
+from ..middleware.context import RequestContext
+from ..cache import CacheBackend
+from ..config import ClientConfig, MemoryCacheOptions, RedisCacheOptions, TimeoutConfig
+from ..errors import (
     HttpConnectionError,
     ErrorHandler,
     HTTPError,
@@ -35,16 +36,18 @@ from .errors import (
     ValidationError,
     SimpleResponse,
 )
-from .metrics import MetricsCollector, MetricsExporter
-from .middleware import (
+from ..metrics import MetricsCollector, MetricsExporter
+from ..middleware import (
     CacheMiddleware,
     MetricsMiddleware,
     CircuitBreakerMiddleware,
     RateLimitMiddleware,
     RetryMiddleware,
 )
-from .middleware.base import Middleware
-from .models import Request, Response, Result
+from ..middleware.base import Middleware
+from .reuest import Request
+from .response import Response
+from .result import Result
 
 logger = logging.getLogger("rehttpx")
 

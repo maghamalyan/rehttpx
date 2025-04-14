@@ -35,8 +35,8 @@ from typing import Any, Dict, Optional, Set
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
 from .errors import HTTPError, NetworkError, RequestTimeoutError
-from .models import Response, Request
-from . import RequestContext
+from .middleware.context import RequestContext
+from .client import Request, Response
 
 # Create the logger
 logger = logging.getLogger("rehttpx")

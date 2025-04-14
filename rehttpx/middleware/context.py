@@ -4,7 +4,9 @@ from typing import Any, Dict, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from rehttpx import Request, RequestMetrics, Response, MetricsCollector
+from ..client import Request, Response
+from ..models import RequestMetrics
+from ..metrics import MetricsCollector
 
 
 class RequestContext(BaseModel):

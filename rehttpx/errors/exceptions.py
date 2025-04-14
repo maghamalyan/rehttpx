@@ -19,7 +19,6 @@ from typing import Any, Dict, Optional
 from pydantic import BaseModel, HttpUrl
 
 from rehttpx.config import RetryConfig
-from rehttpx.models import Request
 
 
 class SimpleRequest(BaseModel):
@@ -753,7 +752,7 @@ class RetryLimitExceeded(Exception):
     def __init__(
         self,
         message: str,
-        request: Optional[SimpleRequest | Request] = None,
+        request: Optional[SimpleRequest] = None,
         original_error: Optional[Exception] = None,
     ):
         super().__init__(message)

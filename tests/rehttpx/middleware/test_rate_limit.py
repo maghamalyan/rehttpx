@@ -9,8 +9,8 @@ from rehttpx.metrics import MetricsCollector
 from rehttpx.middleware.rate_limit import RateLimitMiddleware
 from rehttpx.rate_limit import TokenBucket, GlobalRateLimitManager
 from rehttpx.config import RateLimitConfig, ClientConfig
-from rehttpx.models import Request, RequestMetrics
-from rehttpx import RequestContext
+from rehttpx.models import RequestMetrics
+from rehttpx import RequestContext, Request
 from rehttpx.errors import RateLimitError
 from rehttpx.errors.exceptions import TokenBucketError, SimpleRequest
 

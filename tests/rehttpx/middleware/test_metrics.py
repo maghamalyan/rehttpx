@@ -7,8 +7,8 @@ from unittest.mock import MagicMock
 from rehttpx.middleware.metrics import MetricsMiddleware
 from rehttpx.config import MetricsConfig, ClientConfig
 from rehttpx.metrics import MetricsCollector, MetricKeys
-from rehttpx.models import Response, Request
-from rehttpx import RequestContext
+from rehttpx.client import Response, Request
+from rehttpx.middleware import RequestContext
 
 
 # --- Fixtures ---

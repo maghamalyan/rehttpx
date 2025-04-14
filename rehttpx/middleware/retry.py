@@ -27,7 +27,8 @@ import random
 import time
 from typing import Optional
 
-from .. import logging as http_logging, RequestContext
+from .. import logging as http_logging
+from .context import RequestContext
 from ..config import RetryConfig
 from ..errors import HTTPError, RetryLimitExceeded
 from ..metrics import MetricKeys

@@ -48,8 +48,7 @@ from rehttpx.errors.exceptions import (
     SimpleRequest,
     SimpleResponse,
 )
-from rehttpx.models import Request, Response
-
+from rehttpx.client import Response, Request
 
 # --- Fixtures ---
 

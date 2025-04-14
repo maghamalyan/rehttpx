@@ -85,7 +85,7 @@ from .exceptions import (
     SimpleRequest,
     SimpleResponse,
 )
-from ..models import Response, Request
+from ..client import Request, Response
 
 
 class ErrorHandler:
