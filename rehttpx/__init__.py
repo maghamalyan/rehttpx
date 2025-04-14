@@ -13,10 +13,11 @@ It aims to simplify building resilient HTTP clients for high-volume API integrat
 """
 
 # Core client
-from .client import AsyncHTTPClient
+from .client import Client
 
 # Models
-from .models import Request, Response, Result, RequestContext, RequestMetrics
+from .models import Request, Response, Result, RequestMetrics
+from .middleware.context import RequestContext
 
 # Configuration
 from .config import (
@@ -101,13 +102,12 @@ __version__ = "0.1.0"
 
 __all__ = [
     # Core
-    "AsyncHTTPClient",
+    "Client",
     "__version__",
     # Models
     "Request",
     "Response",
     "Result",
-    "RequestContext",
     "RequestMetrics",
     # Config
     "ClientConfig",

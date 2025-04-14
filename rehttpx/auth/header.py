@@ -26,7 +26,7 @@ class APIKeyHeaderAuth(httpx.Auth):
     or debugging output.
 
     Examples:
-        >>> from rehttpx import AsyncHTTPClient, ClientConfig, APIKeyHeaderAuth
+        >>> from rehttpx import Client, ClientConfig, APIKeyHeaderAuth
         >>> from pydantic import SecretStr
         >>>
         >>> # Example with X-API-Key header
@@ -37,7 +37,7 @@ class APIKeyHeaderAuth(httpx.Auth):
         ...         header_name="X-API-Key"
         ...     )
         ... )
-        >>> client = AsyncHTTPClient(config=config)
+        >>> client = Client(config=config)
         >>> # All requests will now include the X-API-Key header
 
         >>> # Example with custom vendor header

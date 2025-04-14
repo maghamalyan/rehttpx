@@ -8,7 +8,8 @@ import time
 
 from rehttpx.middleware.cache import CacheMiddleware, get_cache_key
 from rehttpx.config import CacheConfig, ClientConfig
-from rehttpx.models import Request, Response, RequestContext
+from rehttpx.models import Request, Response
+from rehttpx import RequestContext
 from rehttpx.cache.base import CacheBackend
 from rehttpx.metrics import MetricsCollector
 

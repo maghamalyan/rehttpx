@@ -1,7 +1,7 @@
 """
-Client module providing the core AsyncHTTPClient for making HTTP requests.
+Client module providing the core Client for making HTTP requests.
 
-This module contains the main AsyncHTTPClient class which serves as the primary interface
+This module contains the main Client class which serves as the primary interface
 for making HTTP requests with rehttpx. The client manages the middleware chain, handles
 request/response processing, and provides convenient methods for different HTTP verbs.
 
@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Union
 import httpx
 from pydantic import BaseModel, HttpUrl
 from urllib.parse import urljoin
-from . import logging as http_logging
+from . import logging as http_logging, RequestContext
 from .cache import CacheBackend
 from .config import ClientConfig, MemoryCacheOptions, RedisCacheOptions, TimeoutConfig
 from .errors import (
@@ -44,7 +44,7 @@ from .middleware import (
     RetryMiddleware,
 )
 from .middleware.base import Middleware
-from .models import Request, RequestContext, Response, Result
+from .models import Request, Response, Result
 
 logger = logging.getLogger("rehttpx")
 
@@ -55,11 +55,11 @@ ResponseModelT = TypeVar(
 )  # For response model parsing
 
 
-class AsyncHTTPClient:
+class Client:
     """
     The main asynchronous HTTP client class for making HTTP requests.
 
-    AsyncHTTPClient is a flexible, middleware-based HTTP client built on top of httpx
+    Client is a flexible, middleware-based HTTP client built on top of httpx
     that provides advanced features like caching, rate limiting, circuit breaking,
     automatic retries, and metrics collection. It handles the entire request/response
     lifecycle with comprehensive error handling and response parsing capabilities.
@@ -77,12 +77,12 @@ class AsyncHTTPClient:
 
     Basic usage:
     ```python
-    from rehttpx import AsyncHTTPClient, ClientConfig
+    from rehttpx import Client, ClientConfig
 
     async def main():
         # Create a client with default configuration
         config = ClientConfig(base_url="https://api.example.com")
-        async with AsyncHTTPClient(config=config) as client:
+        async with Client(config=config) as client:
             # Make a GET request
             result = await client.get("/users")
 
@@ -120,7 +120,7 @@ class AsyncHTTPClient:
         _httpx_client_instance: Optional[httpx.AsyncClient] = None,
     ):
         """
-        Initializes the AsyncHTTPClient.
+        Initializes the Client.
 
         Args:
             config: The client configuration object.
@@ -2521,7 +2521,7 @@ class AsyncHTTPClient:
                 # Always mark as closed, even if there was an error
                 self._is_closed = True
 
-    async def __aenter__(self) -> "AsyncHTTPClient":
+    async def __aenter__(self) -> "Client":
         """Support for async context manager."""
         return self
 
@@ -2544,12 +2544,12 @@ class _MiddlewareFactory:
     construction by following the factory pattern.
     """
 
-    def __init__(self, client: "AsyncHTTPClient"):
+    def __init__(self, client: "Client"):
         """
         Initialize the middleware factory.
 
         Args:
-            client: The AsyncHTTPClient instance owning this factory.
+            client: The Client instance owning this factory.
         """
         self.client = client
         self.config = client.config

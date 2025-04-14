@@ -21,13 +21,12 @@ preventing unnecessary load on a failing service and providing fast failure resp
 import logging
 import re
 
-from .. import logging as http_logging
+from .. import logging as http_logging, RequestContext
 from ..circuit_breaker.breaker import CircuitBreaker, GlobalCircuitBreakerManager
 from ..config import CircuitBreakerConfig
 from ..errors import CircuitBreakerError, HTTPError
 from ..errors.exceptions import SimpleRequest
 from ..metrics import MetricKeys
-from ..models import RequestContext
 from .base import Middleware
 
 logger = logging.getLogger("rehttpx")

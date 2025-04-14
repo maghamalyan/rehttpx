@@ -23,14 +23,14 @@ class BearerAuth(httpx.Auth):
     debugging output.
 
     Examples:
-        >>> from rehttpx import AsyncHTTPClient, ClientConfig, BearerAuth
+        >>> from rehttpx import Client, ClientConfig, BearerAuth
         >>> from pydantic import SecretStr
         >>>
         >>> config = ClientConfig(
         ...     base_url="https://api.example.com",
         ...     auth=BearerAuth(SecretStr("your-jwt-token-here"))
         ... )
-        >>> client = AsyncHTTPClient(config=config)
+        >>> client = Client(config=config)
         >>> # All requests will now include the Authorization header
 
     Security:

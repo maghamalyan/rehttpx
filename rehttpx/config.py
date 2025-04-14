@@ -3,7 +3,7 @@ Configuration module for rehttpx client and middleware components.
 
 This module defines the configuration models for all rehttpx components, using Pydantic
 for validation and type safety. The main ClientConfig class composes all sub-configurations
-and serves as the primary configuration entry point for the AsyncHTTPClient.
+and serves as the primary configuration entry point for the Client.
 
 Each middleware component has its own configuration class with sensible defaults, and
 the configuration classes provide field validation to ensure correctness. The module
@@ -2142,10 +2142,10 @@ class MetricsConfig(BaseModel):
 
 class ClientConfig(BaseModel):
     """
-    Main configuration for the AsyncHTTPClient.
+    Main configuration for the Client.
 
     This is the main configuration class that brings together all the configuration
-    options for the AsyncHTTPClient. It includes settings for the client itself as well
+    options for the Client. It includes settings for the client itself as well
     as configurations for all middleware components.
 
     Attributes:

@@ -27,11 +27,10 @@ import random
 import time
 from typing import Optional
 
-from .. import logging as http_logging
+from .. import logging as http_logging, RequestContext
 from ..config import RetryConfig
 from ..errors import HTTPError, RetryLimitExceeded
 from ..metrics import MetricKeys
-from ..models import RequestContext
 from .base import Middleware
 
 logger = logging.getLogger("rehttpx")

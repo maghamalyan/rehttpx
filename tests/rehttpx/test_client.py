@@ -4,7 +4,7 @@ from typing import Callable
 
 import httpx
 
-from rehttpx.client import AsyncHTTPClient
+from rehttpx.client import Client
 from rehttpx.config import ClientConfig
 from rehttpx.errors import (
     ErrorHandler,
@@ -12,7 +12,8 @@ from rehttpx.errors import (
     RequestTimeoutError,
     ConnectTimeoutError,
 )
-from rehttpx.models import Result, RequestContext
+from rehttpx.models import Result
+from rehttpx import RequestContext
 from rehttpx.middleware import Middleware
 from rehttpx.metrics import MetricsExporter, MetricsCollector
 from rehttpx.middleware.metrics import MetricsMiddleware
@@ -56,7 +57,7 @@ def default_client_config():
 @pytest.fixture
 def client_with_mock_httpx(default_client_config, mock_httpx_client):
     """Provides an AsyncHTTPClient instance with a mocked httpx client."""
-    return AsyncHTTPClient(
+    return Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -95,7 +96,7 @@ class DummyMiddleware(Middleware):
 
 def test_client_init_default_config(default_client_config):
     """Test that AsyncHTTPClient initializes correctly with default config."""
-    client = AsyncHTTPClient(config=default_client_config)
+    client = Client(config=default_client_config)
 
     assert client is not None
     assert client.config is default_client_config
@@ -109,7 +110,7 @@ def test_client_init_default_config(default_client_config):
 def test_client_init_custom_error_handler(default_client_config):
     """Test that AsyncHTTPClient initializes with a custom ErrorHandler."""
     custom_handler = CustomErrorHandler()
-    client = AsyncHTTPClient(config=default_client_config, error_handler=custom_handler)
+    client = Client(config=default_client_config, error_handler=custom_handler)
 
     assert client.error_handler is custom_handler
 
@@ -117,7 +118,7 @@ def test_client_init_custom_error_handler(default_client_config):
 def test_client_init_metrics_exporter(default_client_config):
     """Test that AsyncHTTPClient initializes with a custom MetricsExporter."""
     custom_exporter = CustomMetricsExporter()
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, metrics_exporter=custom_exporter
     )
 
@@ -130,7 +131,7 @@ def test_client_init_override_middlewares(default_client_config):
     middleware2 = DummyMiddleware()
     override_list = [middleware1, middleware2]
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, override_middlewares=override_list
     )
 
@@ -139,8 +140,8 @@ def test_client_init_override_middlewares(default_client_config):
 
 def test_client_init_default_client_id(default_client_config):
     """Test that a default client_id is generated."""
-    client1 = AsyncHTTPClient(config=default_client_config)
-    client2 = AsyncHTTPClient(config=default_client_config)
+    client1 = Client(config=default_client_config)
+    client2 = Client(config=default_client_config)
 
     assert hasattr(client1, "_client_id")
     assert isinstance(client1._client_id, str)
@@ -151,7 +152,7 @@ def test_client_init_default_client_id(default_client_config):
 def test_client_init_provided_client_id(default_client_config):
     """Test that a provided client_id is used."""
     provided_id = "my-test-client-123"
-    client = AsyncHTTPClient(config=default_client_config, client_id=provided_id)
+    client = Client(config=default_client_config, client_id=provided_id)
 
     assert client._client_id == provided_id
 
@@ -161,7 +162,7 @@ def test_client_init_default_retry_exceptions(default_client_config):
     # Ensure retry is enabled (by presence of config) but exceptions list is empty
     default_client_config.retry.retry_exceptions = []
 
-    client = AsyncHTTPClient(config=default_client_config)
+    client = Client(config=default_client_config)
 
     expected_exceptions = [RequestTimeoutError, HttpConnectionError]
     assert client.config.retry.retry_exceptions == expected_exceptions
@@ -173,7 +174,7 @@ def test_client_init_default_cb_exceptions(default_client_config):
     default_client_config.circuit_breaker.enabled = True
     default_client_config.circuit_breaker.failure_exceptions = []
 
-    client = AsyncHTTPClient(config=default_client_config)
+    client = Client(config=default_client_config)
 
     expected_exceptions = [RequestTimeoutError, HttpConnectionError]
     assert client.config.circuit_breaker.failure_exceptions == expected_exceptions
@@ -181,7 +182,7 @@ def test_client_init_default_cb_exceptions(default_client_config):
 
 def test_client_init_inject_httpx_instance(default_client_config, mock_httpx_client):
     """Test initializing the client with a pre-existing httpx instance."""
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -197,7 +198,7 @@ def test_client_default_middleware_chain(default_client_config):
     default_client_config.rate_limit.enabled = True  # Default anyway
     default_client_config.retry.max_retries = 3  # Default anyway, presence enables
 
-    client = AsyncHTTPClient(config=default_client_config)
+    client = Client(config=default_client_config)
 
     chain = client._middleware_chain
     assert len(chain) == 4
@@ -215,7 +216,7 @@ def test_client_get_middleware(default_client_config):
     default_client_config.rate_limit.enabled = True
     # Retry is enabled by presence of config.retry
 
-    client = AsyncHTTPClient(config=default_client_config)
+    client = Client(config=default_client_config)
 
     # Retrieve each middleware and check its type
     metrics_mw = client.get_middleware(MetricsMiddleware)
@@ -259,7 +260,7 @@ async def test_client_get_success(default_client_config, mock_httpx_client):
 
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -298,7 +299,7 @@ async def test_client_post_success(default_client_config, mock_httpx_client):
 
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.post(url_path, json=post_data)
@@ -333,7 +334,7 @@ async def test_client_put_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.put(url_path, json=put_data)
@@ -359,7 +360,7 @@ async def test_client_delete_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.delete(url_path)
@@ -390,7 +391,7 @@ async def test_client_patch_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.patch(url_path, json=patch_data)
@@ -419,7 +420,7 @@ async def test_client_head_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.head(url_path)
@@ -447,7 +448,7 @@ async def test_client_options_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.options(url_path)
@@ -475,7 +476,7 @@ async def test_client_read_timeout(default_client_config, mock_httpx_client):
         "Read operation timed out", request=mock_request
     )
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -503,7 +504,7 @@ async def test_client_connect_timeout(default_client_config, mock_httpx_client):
         "Connect operation timed out", request=mock_request
     )
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -532,7 +533,7 @@ async def test_client_overall_timeout(default_client_config, mock_httpx_client):
         "Overall timeout occurred", request=mock_request
     )
 
-    client = AsyncHTTPClient(
+    client = Client(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 

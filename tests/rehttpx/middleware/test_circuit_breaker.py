@@ -11,7 +11,8 @@ from rehttpx.circuit_breaker import (
 )
 from rehttpx.middleware.circuit_breaker import CircuitBreakerMiddleware
 from rehttpx.config import CircuitBreakerConfig, ClientConfig
-from rehttpx.models import Request, Response, RequestContext
+from rehttpx.models import Request, Response
+from rehttpx import RequestContext
 from rehttpx.errors import CircuitBreakerError, HTTPError, ConnectTimeoutError
 from rehttpx.metrics import MetricsCollector, MetricKeys
 

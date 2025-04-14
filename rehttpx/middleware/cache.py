@@ -32,11 +32,11 @@ import zlib
 from pickle import loads, dumps
 from typing import List, Dict, Optional, Any
 
-from .. import logging as http_logging
+from .. import logging as http_logging, RequestContext
 from ..cache.base import CacheBackend
 from ..config import CacheConfig
 from ..metrics import MetricKeys
-from ..models import RequestContext, Response, Request
+from ..models import Response, Request
 from .base import Middleware
 
 logger = logging.getLogger("rehttpx")
