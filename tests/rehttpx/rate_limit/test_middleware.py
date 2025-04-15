@@ -11,8 +11,8 @@ from rehttpx.rate_limit import TokenBucket, GlobalRateLimitManager
 from rehttpx.config import RateLimitConfig, ClientConfig
 from rehttpx.models import RequestMetrics
 from rehttpx import RequestContext, Request
-from rehttpx.errors import RateLimitError
-from rehttpx.errors.exceptions import TokenBucketError, SimpleRequest
+from rehttpx.errors import RateLimitError, SimpleRequest
+from rehttpx.errors.exceptions import TokenBucketError
 
 
 # --- Fixtures ---
@@ -53,9 +53,11 @@ def mock_metrics_collector():
 @pytest.fixture
 def call_next_mock():
     """Mock function for the next middleware in the chain."""
+
     async def _call_next(context):
         # Default implementation just returns the context unchanged
         return context
+
     return AsyncMock(side_effect=_call_next)
 
 
@@ -249,7 +251,7 @@ async def test_middleware_client_scope(
 
             # Assert consume was called on the bucket
             mock_bucket.consume.assert_awaited_once()
-            
+
             # Assert call_next was called
             call_next_mock.assert_called_once_with(mock_context)
 
@@ -259,7 +261,12 @@ async def test_middleware_client_scope(
 @patch("rehttpx.rate_limit.middleware.http_logging")
 @patch("rehttpx.rate_limit.middleware.logger")
 async def test_middleware_no_wait(
-    mock_std_log, mock_http_log, mock_consume, rate_limit_middleware, mock_context, call_next_mock
+    mock_std_log,
+    mock_http_log,
+    mock_consume,
+    rate_limit_middleware,
+    mock_context,
+    call_next_mock,
 ):
     """Test middleware proceeds without error or flags when consume returns 0."""
     # Arrange
@@ -279,7 +286,7 @@ async def test_middleware_no_wait(
     # Check that logging functions were NOT called
     mock_http_log.log_middleware_event.assert_not_called()
     mock_std_log.warning.assert_not_called()
-    
+
     # Verify call_next was called (middleware should continue the chain)
     call_next_mock.assert_called_once_with(mock_context)
 
@@ -304,7 +311,7 @@ async def test_middleware_with_wait(
 
     # Prepare context metrics
     mock_context.metrics.was_rate_limited = False
-    
+
     # Mock call_next to return the context unchanged
     call_next_mock.return_value = mock_context
 
@@ -320,7 +327,7 @@ async def test_middleware_with_wait(
             "bucket_name"
         ],  # Just validate bucket_name is passed
     )
-    
+
     # Verify the was_rate_limited flag is set to True
     assert result_context.metrics.was_rate_limited is True
 
@@ -338,7 +345,7 @@ async def test_middleware_with_wait(
         "rate_limit",  # Event name is 'rate_limit'
         expected_payload,  # Payload is a dict
     )
-    
+
     # Verify call_next was called (middleware should continue the chain)
     call_next_mock.assert_called_once_with(mock_context)
 
@@ -358,7 +365,7 @@ async def test_consume_error(
     # The middleware should raise RateLimitError, so call_next should not be called
     with pytest.raises(RateLimitError) as exc_info:
         await rate_limit_middleware(mock_context, call_next_mock)
-    
+
     # Check consume was called with the right parameters
     mock_consume.assert_awaited_once_with(
         tokens=1,
@@ -367,19 +374,19 @@ async def test_consume_error(
             "bucket_name"
         ],  # Just validate bucket_name is passed
     )
-    
+
     # Get the error from the exception
     error = exc_info.value
-    
+
     # Check the original error message is included in the RateLimitError message
     assert error_message in str(error)
-    
+
     # Check that the standard logger's warning method was called
     mock_std_log.warning.assert_called_once()
-    
+
     # Check that bucket_name is included in the details
     assert "bucket_name" in error.details
-    
+
     # Verify call_next was not called (since an exception was raised)
     call_next_mock.assert_not_called()
 
@@ -412,6 +419,7 @@ async def test_sequential_rate_limiting():
     # Create call_next mock
     async def call_next_fn(ctx):
         return ctx
+
     call_next = AsyncMock(side_effect=call_next_fn)
 
     # Act & Assert Sequentially
@@ -433,27 +441,27 @@ async def test_sequential_rate_limiting():
 
         try:
             # Call the middleware with call_next
-            processed_context = await middleware(context, call_next)
-            
+            await middleware(context, call_next)
+
             # If no error is raised, this is a success
             assert i < max_burst, f"Request {i} should have been rate limited"
             success_count += 1
-            
+
             # Verify call_next was called
             call_next.assert_called_once()
-            
+
         except TokenBucketError as e:
             # Should only get here after max_burst requests
             assert i >= max_burst, f"Request {i} shouldn't have been rate limited"
-            
+
             # Check the error details
             assert e.status_code == 429
             expected_bucket_name = f"client:{client_id}@{config.calls_per_second}rps(burst:{config.max_burst})"
             assert e.bucket_name == expected_bucket_name
-            
+
             # Verify call_next was not called when an exception is raised
             call_next.assert_not_called()
-            
+
             rate_limited_count += 1
 
     # Final Assertions
@@ -500,6 +508,7 @@ async def test_middleware_high_concurrency_raise_limit():
     # Create a dummy call_next function that returns the context
     async def dummy_call_next(ctx):
         return ctx
+
     call_next = AsyncMock(side_effect=dummy_call_next)
 
     async def make_request(req_id: int):
@@ -517,12 +526,12 @@ async def test_middleware_high_concurrency_raise_limit():
 
         # Call the middleware directly using the __call__ method
         try:
-            processed_context = await middleware(context, call_next)
+            await middleware(context, call_next)
             # If we get here without error, this is a success
             # Verify call_next was called
             call_next.assert_called_once()
             return "success"
-        except TokenBucketError as e:
+        except TokenBucketError:
             # Verify call_next was not called when error raised directly
             call_next.assert_not_called()
             return "rate_limited"
@@ -591,7 +600,7 @@ async def test_middleware_token_bucket_error_details():
         request_id=request_id,
     )
     context.metrics = RequestMetrics()
-    
+
     # Create call_next mock
     call_next = AsyncMock()
 
@@ -603,7 +612,7 @@ async def test_middleware_token_bucket_error_details():
         rate=5.0,
         max_tokens=5,
     )
-    
+
     # Mock the bucket.consume method to raise TokenBucketError
     with patch("rehttpx.rate_limit.bucket.TokenBucket.consume") as mock_consume:
         mock_consume.side_effect = error
@@ -613,7 +622,7 @@ async def test_middleware_token_bucket_error_details():
             # Act/Assert: Middleware should raise TokenBucketError
             with pytest.raises(TokenBucketError) as exc_info:
                 await middleware(context, call_next)
-            
+
             # Get the error from the exception
             raised_error = exc_info.value
 
@@ -625,7 +634,9 @@ async def test_middleware_token_bucket_error_details():
             assert raised_error.max_tokens == 5
             assert isinstance(raised_error.request, SimpleRequest)
             assert raised_error.request.method == request.method
-            assert str(raised_error.request.url) == str(request.url)  # Compare as strings
+            assert str(raised_error.request.url) == str(
+                request.url
+            )  # Compare as strings
 
             # Assert metrics
             assert context.metrics.was_rate_limited is True
@@ -634,7 +645,7 @@ async def test_middleware_token_bucket_error_details():
             mock_logger.warning.assert_called_once_with(
                 f"[{request_id}] Token bucket rate limit exceeded: {raised_error.bucket_name}, wait_time={raised_error.wait_time}s"
             )
-            
+
             # Verify call_next was NOT called as an exception was raised
             call_next.assert_not_called()
 
@@ -661,7 +672,7 @@ async def test_token_bucket_error_direct_bucket_consume():
 
     # Setup call_next to simulate another middleware in the chain
     call_next = AsyncMock()
-    
+
     # Create the error that will be raised
     error = TokenBucketError(
         message="Rate limit exceeded",
@@ -670,29 +681,29 @@ async def test_token_bucket_error_direct_bucket_consume():
         rate=5.0,
         max_tokens=5,
     )
-    
+
     # Instead of patching an internal method that doesn't exist,
     # patch the bucket.consume method directly
-    with patch("rehttpx.rate_limit.bucket.TokenBucket.consume", side_effect=error) as mock_consume:
+    with patch("rehttpx.rate_limit.bucket.TokenBucket.consume", side_effect=error):
         with patch("rehttpx.rate_limit.middleware.logger") as mock_logger:
             # The middleware should raise the error
             with pytest.raises(TokenBucketError) as exc_info:
                 await middleware(context, call_next)
-            
+
             # Verify logger was called with proper message
             mock_logger.warning.assert_called()
             log_message = mock_logger.warning.call_args[0][0]
             assert "test-bucket" in log_message
             assert "wait_time=0.5s" in log_message
-            
+
             # Get the raised error for verification
             raised_error = exc_info.value
             assert raised_error is error
-            
+
             # The error should now have a status code and request set
             assert raised_error.status_code == 429
             assert isinstance(raised_error.request, SimpleRequest)
-            
+
             # call_next should not be called when an error is raised
             call_next.assert_not_called()
 
@@ -701,15 +712,16 @@ async def test_token_bucket_error_direct_bucket_consume():
 async def test_lifecycle_methods(rate_limit_middleware):
     """Test initialize and shutdown lifecycle methods."""
     config = {"key": "value"}  # Some arbitrary config
-    
+
     # Test initialize
     await rate_limit_middleware.initialize(config)
     # No specific assertions needed as these may be no-op methods
-    
+
     # Test shutdown
     await rate_limit_middleware.shutdown()
     # No specific assertions needed as these may be no-op methods
-    
+
     # Test protocol compliance
     from rehttpx.middleware.interface import LifecycleMiddleware
+
     assert isinstance(rate_limit_middleware, LifecycleMiddleware)

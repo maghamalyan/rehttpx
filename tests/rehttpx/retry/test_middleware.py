@@ -7,7 +7,7 @@ import logging  # Import logging
 
 # Import necessary classes
 from rehttpx.retry.middleware import RetryMiddleware
-from rehttpx.config import RetryConfig, ClientConfig, TimeoutConfig
+from rehttpx.config import RetryConfig, ClientConfig
 from rehttpx.client import Response, Request
 from rehttpx.models import RequestMetrics
 from rehttpx.middleware import RequestContext
@@ -19,7 +19,7 @@ from rehttpx.errors import (
     HttpConnectionError,  # Import HttpConnectionError
     SimpleRequest,
 )
-from rehttpx.metrics import MetricsCollector, MetricKeys
+from rehttpx.metrics import MetricsCollector
 from pydantic import HttpUrl
 from rehttpx.middleware.interface import LifecycleMiddleware
 
@@ -46,6 +46,7 @@ def setup_logging():
 
 
 # --- Fixtures ---
+
 
 @pytest.fixture
 def retry_config():
@@ -114,8 +115,10 @@ def mock_context(
 @pytest.fixture
 def call_next_success():
     """Mock function for the next middleware that succeeds."""
+
     async def _call_next(context):
         return context
+
     return AsyncMock(side_effect=_call_next)
 
 
@@ -128,9 +131,10 @@ def call_next_error(error=None):
             response=SimpleResponse(status_code=500),
             request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
         )
-        
+
     async def _call_next(context):
         raise error
+
     return AsyncMock(side_effect=_call_next)
 
 
@@ -340,18 +344,17 @@ def test_calculate_backoff(
 
 # --- Tests for middleware __call__ method --- #
 
+
 @pytest.mark.asyncio
-async def test_max_retries_reached(
-    retry_middleware, mock_request, retry_config
-):
+async def test_max_retries_reached(retry_middleware, mock_request, retry_config):
     """Test middleware raises RetryLimitExceeded when max retries is reached."""
     # Arrange - create a retryable error
     retryable_error = HTTPError(
-        message="Server Error", 
+        message="Server Error",
         response=SimpleResponse(status_code=500),
         request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
     )
-    
+
     # Create context with retry count already at max
     context = RequestContext(
         request=mock_request,
@@ -381,13 +384,11 @@ async def test_max_retries_reached(
 
 
 @pytest.mark.asyncio
-async def test_non_retryable_error(
-    retry_middleware, mock_request, retry_config
-):
+async def test_non_retryable_error(retry_middleware, mock_request, retry_config):
     """Test middleware passes through non-retryable errors."""
     # Arrange - create a non-retryable error
     non_retryable_error = ValueError("This error shouldn't be retried")
-    
+
     # Create context
     context = RequestContext(
         request=mock_request,
@@ -430,24 +431,24 @@ async def test_successful_retry(
         request_id="test-successful-retry",
     )
     mock_request.method = "GET"
-    
+
     # Will fail on first attempt, succeed on second
     first_attempt = True
-    
+
     async def call_next_mock(ctx):
         nonlocal first_attempt
         if first_attempt:
             first_attempt = False
             raise HTTPError(
-                message="Server Error", 
+                message="Server Error",
                 response=SimpleResponse(status_code=500),
                 request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
             )
         # Second attempt succeeds
         return ctx
-    
+
     call_next = AsyncMock(side_effect=call_next_mock)
-    
+
     # Patch _is_retryable to return True and _calculate_backoff for deterministic testing
     with (
         patch.object(retry_middleware, "_is_retryable", return_value=True),
@@ -455,7 +456,7 @@ async def test_successful_retry(
     ):
         # Act
         result = await retry_middleware(context, call_next)
-        
+
         # Assert
         assert result is context
         assert mock_sleep.called  # Sleep should be called for backoff
@@ -479,25 +480,26 @@ async def test_retry_with_retry_after(
         request_id="test-retry-after",
     )
     mock_request.method = "GET"
-    
+
     # Will fail with 429 Too Many Requests and Retry-After header
     retryable_error = HTTPError(
         message="Too Many Requests",
         response=SimpleResponse(status_code=429, headers={"Retry-After": "10"}),
         request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
     )
-    
+
     # First call raises, second succeeds
     call_count = 0
+
     async def call_next_mock(ctx):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
             raise retryable_error
         return ctx
-    
+
     call_next = AsyncMock(side_effect=call_next_mock)
-    
+
     # Patch methods for deterministic testing
     with (
         patch.object(retry_middleware, "_is_retryable", return_value=True),
@@ -505,7 +507,7 @@ async def test_retry_with_retry_after(
     ):
         # Act
         result = await retry_middleware(context, call_next)
-        
+
         # Assert
         assert result is context
         mock_sleep.assert_called_once_with(10.0)  # Should sleep for 10 seconds
@@ -515,9 +517,7 @@ async def test_retry_with_retry_after(
 
 @pytest.mark.asyncio
 @patch("asyncio.sleep", return_value=None)  # Mock sleep
-async def test_timeout_adjustment(
-    mock_sleep, retry_middleware, mock_request
-):
+async def test_timeout_adjustment(mock_sleep, retry_middleware, mock_request):
     """Test timeout adjustment during retries."""
     # Create config with per-attempt timeout enabled
     config = RetryConfig(
@@ -526,7 +526,7 @@ async def test_timeout_adjustment(
         retry_exceptions=[HTTPError],
     )
     retry_middleware = RetryMiddleware(config=config)
-    
+
     # Create context with client config including timeout
     client_config = ClientConfig(timeout=10.0, base_url="http://test.com")
     context = RequestContext(
@@ -537,25 +537,26 @@ async def test_timeout_adjustment(
         request_id="test-timeout-adjustment",
     )
     mock_request.method = "GET"
-    
+
     # Error that will trigger retry
     retryable_error = HTTPError(
         message="Server Error",
         response=SimpleResponse(status_code=500),
         request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
     )
-    
+
     # First call raises, second succeeds
     call_count = 0
+
     async def call_next_mock(ctx):
         nonlocal call_count
         call_count += 1
         if call_count == 1:
             raise retryable_error
         return ctx
-    
+
     call_next = AsyncMock(side_effect=call_next_mock)
-    
+
     # Patch methods for deterministic testing
     with (
         patch.object(retry_middleware, "_is_retryable", return_value=True),
@@ -563,7 +564,7 @@ async def test_timeout_adjustment(
     ):
         # Act
         result = await retry_middleware(context, call_next)
-        
+
         # Assert
         assert result is context
         assert mock_request.config["timeout"] == 8.0  # 10.0 * 0.8
@@ -574,14 +575,14 @@ async def test_timeout_adjustment(
 async def test_lifecycle_methods(retry_middleware):
     """Test initialize and shutdown lifecycle methods."""
     config = {"key": "value"}  # Some arbitrary config
-    
+
     # Test initialize
     await retry_middleware.initialize(config)
     # No specific assertions needed as these are no-op methods
-    
+
     # Test shutdown
     await retry_middleware.shutdown()
     # No specific assertions needed as these are no-op methods
-    
+
     # Test protocol compliance
     assert isinstance(retry_middleware, LifecycleMiddleware)

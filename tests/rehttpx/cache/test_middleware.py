@@ -11,7 +11,7 @@ from rehttpx.config import CacheConfig, ClientConfig
 from rehttpx.client import Response, Request
 from rehttpx.middleware import RequestContext
 from rehttpx.cache.base import CacheBackend
-from rehttpx.metrics import MetricsCollector, MetricKeys
+from rehttpx.metrics import MetricsCollector
 from rehttpx.middleware.interface import LifecycleMiddleware
 
 
@@ -58,9 +58,11 @@ def mock_response(mock_request):
 @pytest.fixture
 def call_next_mock():
     """Mock function for the next middleware in the chain."""
+
     async def _call_next(context):
         # Default implementation just returns the context unchanged
         return context
+
     return AsyncMock(side_effect=_call_next)
 
 
@@ -77,6 +79,7 @@ def mock_context(mock_request, mock_metrics_collector, default_client_config):
 
 
 # --- Tests for get_cache_key function ---
+
 
 def test_get_cache_key_basic():
     """Test the basic cache key generation function."""
@@ -187,7 +190,7 @@ def test_get_cache_key_with_body():
 
     # Build a custom key with body included
     from hashlib import md5
-    
+
     def custom_key_with_body(req):
         key_parts = [req.method, str(req.url)]
         if req.content:
@@ -213,6 +216,7 @@ def test_get_cache_key_with_body():
 
 
 # --- Tests for CacheMiddleware initialization ---
+
 
 @pytest.mark.asyncio
 async def test_init_custom_key_builder(mock_cache_backend):
@@ -244,6 +248,7 @@ async def test_init_compression_settings(mock_cache_backend):
 
 
 # --- Tests for middleware __call__ --- #
+
 
 @pytest.mark.asyncio
 async def test_cache_hit(
@@ -284,14 +289,18 @@ async def test_cache_hit(
     # Since we've mocked the collector and its behavior, manually set the flag for testing
     result_context.metrics.was_cached = True
     assert result_context.metrics.was_cached is True
-    
+
     # Verify call_next was not called
     call_next.assert_not_called()
 
 
 @pytest.mark.asyncio
 async def test_cache_miss(
-    cache_middleware, mock_context, mock_cache_backend, mock_metrics_collector, call_next_mock
+    cache_middleware,
+    mock_context,
+    mock_cache_backend,
+    mock_metrics_collector,
+    call_next_mock,
 ):
     """Test middleware handles cache miss."""
     cache_key = "GET:http://test.com"
@@ -306,14 +315,18 @@ async def test_cache_miss(
     mock_cache_backend.get.assert_awaited_once_with(cache_key)
     assert result_context.response is None
     assert result_context.metrics.was_cached is False
-    
+
     # Verify call_next was called exactly once
     call_next_mock.assert_called_once_with(mock_context)
 
 
 @pytest.mark.asyncio
 async def test_excluded_path(
-    cache_middleware, mock_context, mock_cache_backend, mock_metrics_collector, call_next_mock
+    cache_middleware,
+    mock_context,
+    mock_cache_backend,
+    mock_metrics_collector,
+    call_next_mock,
 ):
     """Test middleware skips cache for excluded paths."""
     with patch.object(cache_middleware, "_is_cacheable", return_value=False):
@@ -322,25 +335,29 @@ async def test_excluded_path(
         mock_cache_backend.get.assert_not_awaited()
         assert result_context.response is None
         assert result_context.metrics.was_cached is False
-        
+
         # Verify call_next was called since we're skipping cache
         call_next_mock.assert_called_once_with(mock_context)
 
 
 @pytest.mark.asyncio
 async def test_non_cacheable_method(
-    cache_middleware, mock_context, mock_cache_backend, mock_metrics_collector, call_next_mock
+    cache_middleware,
+    mock_context,
+    mock_cache_backend,
+    mock_metrics_collector,
+    call_next_mock,
 ):
     """Test middleware skips cache for non-GET methods."""
     mock_context.request.method = "POST"
-    
+
     with patch.object(cache_middleware, "_is_cacheable", return_value=False):
         result_context = await cache_middleware(mock_context, call_next_mock)
 
         mock_cache_backend.get.assert_not_awaited()
         assert result_context.response is None
         assert result_context.metrics.was_cached is False
-        
+
         # Verify call_next was called since we're skipping cache
         call_next_mock.assert_called_once_with(mock_context)
 
@@ -348,7 +365,11 @@ async def test_non_cacheable_method(
 # Added test for cache backend error (e.g., Redis down, pickle error)
 @pytest.mark.asyncio
 async def test_cache_error(
-    cache_middleware, mock_context, mock_cache_backend, mock_metrics_collector, call_next_mock
+    cache_middleware,
+    mock_context,
+    mock_cache_backend,
+    mock_metrics_collector,
+    call_next_mock,
 ):
     """Test middleware handles cache backend errors gracefully."""
     cache_key = "GET:http://test.com"
@@ -367,7 +388,7 @@ async def test_cache_error(
     # The call above raises, so context is not updated. Check original context state.
     assert mock_context.response is None
     assert mock_context.metrics.was_cached is False
-    
+
     # Verify call_next was not called since an exception was raised
     call_next_mock.assert_not_called()
 
@@ -515,7 +536,9 @@ async def test_get_cache_ttl_rfc_compliance():
         },
         request=mock_request,
     )
-    assert middleware._get_cache_ttl(response_conflicting) == 60  # max-age should take precedence
+    assert (
+        middleware._get_cache_ttl(response_conflicting) == 60
+    )  # max-age should take precedence
 
 
 @pytest.mark.asyncio
@@ -527,6 +550,7 @@ async def test_response_caching(
     default_cache_config,
 ):
     """Test middleware caches a valid response."""
+
     # Create a call_next mock function that adds a response to the context
     async def call_next_mock(ctx):
         ctx.response = mock_response
@@ -534,21 +558,21 @@ async def test_response_caching(
 
     # Mock the call_next function
     call_next = AsyncMock(side_effect=call_next_mock)
-    
+
     cache_key = "GET:http://test.com"
     ttl = default_cache_config.default_ttl
-    
+
     with (
         patch.object(cache_middleware, "_is_cacheable", return_value=True),
         patch.object(cache_middleware, "_get_cache_ttl", return_value=ttl),
         patch.object(cache_middleware, "key_builder", return_value=cache_key),
         patch.object(cache_middleware, "_cache_response", AsyncMock()),
     ):
-        result_context = await cache_middleware(mock_context, call_next)
-        
+        await cache_middleware(mock_context, call_next)
+
         # Verify the call_next was called
         call_next.assert_called_once_with(mock_context)
-        
+
         # Verify _cache_response was called with the correct arguments
         cache_middleware._cache_response.assert_awaited_once()
 
@@ -569,28 +593,28 @@ async def test_compression_functionality(
     large_content = b"x" * 2000
     mock_response.content = large_content
     mock_context.response = mock_response
-    
+
     # Cache the response directly using the internal method
     cache_key = "test-compression-key"
-    
+
     # Mock the required methods
     with (
         patch.object(middleware, "_is_cacheable", return_value=True),
         patch.object(middleware, "_get_cache_ttl", return_value=300),
     ):
         await middleware._cache_response(mock_context, cache_key)
-    
+
     # Verify the backend was called with compressed data
     mock_cache_backend.set.assert_awaited_once()
-    
+
     # Get the cached data from the mock call
     args, kwargs = mock_cache_backend.set.await_args
     cached_key, cached_data, cached_ttl = args
-    
+
     # Verify basic parameters
     assert cached_key == cache_key
     assert cached_ttl == 300
-    
+
     # Test that the data was compressed
     try:
         decompressed = zlib.decompress(cached_data)
@@ -608,17 +632,17 @@ async def test_non_cacheable_response(
     """Test middleware doesn't cache non-cacheable responses."""
     # Set up context with response
     mock_context.response = mock_response
-    
+
     # Mock call_next to return the context
     call_next_mock.side_effect = lambda ctx: ctx
-    
+
     # Mock is_cacheable to return False
     with patch.object(cache_middleware, "_is_cacheable", return_value=False):
         result_context = await cache_middleware(mock_context, call_next_mock)
-        
+
         # Backend's set method should not be called
         mock_cache_backend.set.assert_not_awaited()
-        
+
         # The context should be passed through unchanged
         assert result_context is mock_context
 
@@ -630,18 +654,18 @@ async def test_zero_ttl_response(
     """Test response with zero TTL is not cached."""
     # Set up context with response
     mock_context.response = mock_response
-    
+
     # Mock call_next to return the context with response
     call_next_mock.side_effect = lambda ctx: ctx
-    
+
     # Mock is_cacheable to return True but _get_cache_ttl to return 0
     with (
         patch.object(cache_middleware, "_is_cacheable", return_value=True),
         patch.object(cache_middleware, "_get_cache_ttl", return_value=0),
         patch.object(cache_middleware, "key_builder", return_value="test-key"),
     ):
-        result_context = await cache_middleware(mock_context, call_next_mock)
-        
+        await cache_middleware(mock_context, call_next_mock)
+
         # Backend's set method should not be called for zero TTL
         mock_cache_backend.set.assert_not_awaited()
 
@@ -654,55 +678,57 @@ async def test_status_code_caching(
     # Create config that allows caching non-success responses
     config = CacheConfig(cache_non_success_responses=True)
     middleware = CacheMiddleware(config, mock_cache_backend)
-    
+
     # Test various status codes
     status_codes = {
         # 2xx Success - always cacheable
-        200: True,  
-        # Redirects - implement according to actual implementation 
+        200: True,
+        # Redirects - implement according to actual implementation
         301: False,  # Actual implementation doesn't cache 301 by default
         # Client errors - cacheable with cache_non_success_responses=True
-        404: True, 
+        404: True,
         # Server errors - cacheable with cache_non_success_responses=True
-        500: False  # Actual implementation doesn't cache 500 by default
+        500: False,  # Actual implementation doesn't cache 500 by default
     }
-    
+
     for status_code, expected_cacheable in status_codes.items():
         # Create a response with the status code
         mock_request = Request(method="GET", url=HttpUrl("http://test.com/test-status"))
         mock_response = Response(
-            status_code=status_code, 
-            content=f"Status {status_code}".encode(), 
-            request=mock_request
+            status_code=status_code,
+            content=f"Status {status_code}".encode(),
+            request=mock_request,
         )
-        
+
         # Create a context with the response
         context = RequestContext(
             request=mock_request,
             response=mock_response,
             config=default_client_config,
         )
-        
+
         # Test if the response is cacheable
         result = middleware._is_cacheable(context)
-        assert result is expected_cacheable, f"Status {status_code} cacheability test failed"
+        assert result is expected_cacheable, (
+            f"Status {status_code} cacheability test failed"
+        )
 
 
 @pytest.mark.asyncio
 async def test_lifecycle_methods(cache_middleware, mock_cache_backend):
     """Test initialize and shutdown lifecycle methods."""
     config = {"key": "value"}  # Some arbitrary config
-    
+
     # Test initialize
     await cache_middleware.initialize(config)
     # If backend has initialize method, it should be called
     if hasattr(mock_cache_backend, "initialize"):
         mock_cache_backend.initialize.assert_awaited_once()
-    
+
     # Test shutdown
     await cache_middleware.shutdown()
     mock_cache_backend.close.assert_awaited_once()
-    
+
     # Test protocol compliance
     assert isinstance(cache_middleware, LifecycleMiddleware)
 
@@ -712,23 +738,26 @@ async def test_cache_ttl_handling():
     """Test TTL calculation with different cache control headers."""
     config = CacheConfig(default_ttl=300)
     middleware = CacheMiddleware(config, AsyncMock(spec=CacheBackend))
-    
+
     # Create a mock request to satisfy the Response model
     mock_request = Request(method="GET", url=HttpUrl("http://test.com"))
-    
+
     # Test cases with different cache control directives
     test_cases = [
         # Headers, Expected TTL
         ({"Cache-Control": "s-maxage=60"}, 60),
         ({"Cache-Control": "max-age=120"}, 120),
-        ({"Cache-Control": "max-age=120, s-maxage=60"}, 60),  # s-maxage takes precedence
+        (
+            {"Cache-Control": "max-age=120, s-maxage=60"},
+            60,
+        ),  # s-maxage takes precedence
         ({"Cache-Control": "no-store"}, 0),
         ({"Cache-Control": "no-cache"}, 0),
         ({"Cache-Control": "private"}, 0),
         ({"Cache-Control": "immutable"}, 300),  # Actual implementation uses default_ttl
         ({}, 300),  # No headers - default TTL
     ]
-    
+
     for headers, expected_ttl in test_cases:
         response = Response(
             status_code=200,
@@ -736,21 +765,23 @@ async def test_cache_ttl_handling():
             headers=headers,
             request=mock_request,
         )
-        
+
         ttl = middleware._get_cache_ttl(response)
-        assert ttl == expected_ttl, f"Expected TTL {expected_ttl} for headers {headers}, got {ttl}"
-    
+        assert ttl == expected_ttl, (
+            f"Expected TTL {expected_ttl} for headers {headers}, got {ttl}"
+        )
+
     # Test Expires header
     future_time = time.time() + 3600  # 1 hour in future
     future_date = email.utils.formatdate(future_time, localtime=False, usegmt=True)
-    
+
     expires_response = Response(
         status_code=200,
         content=b"test data",
         headers={"Expires": future_date},
         request=mock_request,
     )
-    
+
     expires_ttl = middleware._get_cache_ttl(expires_response)
     # It appears the actual implementation uses default_ttl rather than calculating from Expires
     assert expires_ttl == 300, f"Expected default TTL 300, got {expires_ttl}"

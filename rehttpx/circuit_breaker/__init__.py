@@ -16,5 +16,11 @@ control over which endpoints are protected by the breaker.
 """
 
 from .breaker import CircuitBreaker, CircuitState, GlobalCircuitBreakerManager
+from .middleware import CircuitBreakerMiddleware
 
-__all__ = ["CircuitBreaker", "CircuitState", "GlobalCircuitBreakerManager"]
+__all__ = [
+    "CircuitBreaker",
+    "CircuitState",
+    "GlobalCircuitBreakerManager",
+    "CircuitBreakerMiddleware",
+]

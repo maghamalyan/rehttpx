@@ -55,9 +55,11 @@ def mock_context(mock_request, mock_metrics_collector, default_client_config):
 @pytest.fixture
 def call_next_mock():
     """Mock function for the next middleware in the chain."""
+
     async def _call_next(context):
         # Default implementation just returns the context unchanged
         return context
+
     return AsyncMock(side_effect=_call_next)
 
 
@@ -90,7 +92,7 @@ def circuit_breaker_middleware(default_cb_config, mock_circuit_breaker):
         mock_manager_instance.get_host_breaker = AsyncMock(
             return_value=mock_circuit_breaker
         )
-        
+
         # Add initialize and shutdown methods as AsyncMocks with proper return values
         mock_manager_instance.initialize = AsyncMock(return_value=None)
         mock_manager_instance.close = AsyncMock(return_value=None)
@@ -426,19 +428,24 @@ async def test_circuit_closed(
     """Test middleware function when breaker is closed."""
     # Arrange
     mock_circuit_breaker.allow_request.return_value = True  # Explicitly set
-    
+
     # Act
     result_context = await circuit_breaker_middleware(mock_context, call_next_mock)
-    
+
     # Assert
     mock_circuit_breaker.allow_request.assert_called_once()
     assert result_context == mock_context  # Context should be unchanged
     assert not result_context.metrics.circuit_breaker_opened  # Check metric
-    call_next_mock.assert_called_once_with(mock_context)  # Should continue middleware chain
-    
+    call_next_mock.assert_called_once_with(
+        mock_context
+    )  # Should continue middleware chain
+
     # If successful response returned, success should be recorded
     if result_context.response and not result_context.error:
-        if hasattr(result_context.response, 'status_code') and result_context.response.status_code < 500:
+        if (
+            hasattr(result_context.response, "status_code")
+            and result_context.response.status_code < 500
+        ):
             mock_circuit_breaker.record_success.assert_called_once()
 
 
@@ -453,19 +460,19 @@ async def test_circuit_open(
     """Test middleware when breaker is open."""
     # Arrange
     mock_circuit_breaker.allow_request.return_value = False
-    
+
     # Act & Assert
     with pytest.raises(CircuitBreakerError):
         await circuit_breaker_middleware(mock_context, call_next_mock)
 
     # Assertions after the exception is caught
     mock_circuit_breaker.allow_request.assert_called_once()
-    
+
     # Check if the metric was recorded via the collector
     mock_metrics_collector.record_middleware_metric.assert_called_once_with(
         MetricKeys.CIRCUIT_OPENED
     )
-    
+
     # Verify call_next was NOT called (circuit breaker should prevent it)
     call_next_mock.assert_not_called()
 
@@ -493,7 +500,9 @@ async def test_excluded_path(
     # Assert
     mock_circuit_breaker.allow_request.assert_not_called()
     assert result_context == mock_context  # Context should be unchanged
-    call_next_mock.assert_called_once_with(mock_context)  # Should continue the middleware chain
+    call_next_mock.assert_called_once_with(
+        mock_context
+    )  # Should continue the middleware chain
 
 
 @pytest.mark.asyncio
@@ -505,31 +514,36 @@ async def test_middleware_response_success(
     # Create a mock Response object with a success status code
     mock_response = MagicMock(spec=Response)
     mock_response.status_code = 200
-    
+
     # Make call_next add this response
     async def _call_next(ctx):
         ctx.response = mock_response
         return ctx
+
     call_next_mock.side_effect = _call_next
-    
+
     # First ensure the circuit is allowed to proceed
     mock_circuit_breaker.allow_request.return_value = True
 
     # Act - call the middleware using __call__
-    result_context = await circuit_breaker_middleware(mock_context, call_next_mock)
+    await circuit_breaker_middleware(mock_context, call_next_mock)
 
     # Assert
     # Verify success was recorded after successful response
     mock_circuit_breaker.record_success.assert_called_once()
     mock_circuit_breaker.record_failure.assert_not_called()  # Ensure failure wasn't called
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
 
 @pytest.mark.asyncio
 async def test_middleware_response_failure_status(
-    circuit_breaker_middleware, mock_context, mock_circuit_breaker, default_cb_config, call_next_mock
+    circuit_breaker_middleware,
+    mock_context,
+    mock_circuit_breaker,
+    default_cb_config,
+    call_next_mock,
 ):
     """Test middleware records failure on specific status codes."""
     # Arrange
@@ -538,23 +552,24 @@ async def test_middleware_response_failure_status(
     # Create a mock Response object with the failure status code
     mock_response = MagicMock(spec=Response)
     mock_response.status_code = failure_status
-    
+
     # Make call_next add this error response
     async def _call_next(ctx):
         ctx.response = mock_response
         return ctx
+
     call_next_mock.side_effect = _call_next
-    
+
     # First ensure the circuit is allowed to proceed
     mock_circuit_breaker.allow_request.return_value = True
 
     # Act - call the middleware using __call__
-    result_context = await circuit_breaker_middleware(mock_context, call_next_mock)
+    await circuit_breaker_middleware(mock_context, call_next_mock)
 
     # Assert
     mock_circuit_breaker.record_failure.assert_called_once()
     mock_circuit_breaker.record_success.assert_not_called()
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
@@ -574,31 +589,36 @@ async def test_middleware_response_excluded(
     # Mock the request URL to match an excluded path
     # Set the actual URL object
     mock_context.request.url = URL("http://testhost.com/status")
-    
+
     # Create a mock Response object (status code shouldn't matter)
     mock_response = MagicMock(spec=Response)
     mock_response.status_code = 500  # Normally a failure, but should be ignored
-    
+
     # Make call_next add this error response
     async def _call_next(ctx):
         ctx.response = mock_response
         return ctx
+
     call_next_mock.side_effect = _call_next
 
     # Act - call the middleware using __call__
-    result_context = await middleware(mock_context, call_next_mock)
+    await middleware(mock_context, call_next_mock)
 
     # Assert
     mock_circuit_breaker.record_success.assert_not_called()
     mock_circuit_breaker.record_failure.assert_not_called()
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
 
 @pytest.mark.asyncio
 async def test_middleware_exception_failure_type(
-    circuit_breaker_middleware, mock_context, mock_circuit_breaker, default_cb_config, call_next_mock
+    circuit_breaker_middleware,
+    mock_context,
+    mock_circuit_breaker,
+    default_cb_config,
+    call_next_mock,
 ):
     """Test middleware records failure on specific exception types."""
     # Arrange
@@ -608,12 +628,13 @@ async def test_middleware_exception_failure_type(
 
     # Create an instance of the failure exception
     error = failure_exception_type("Simulated failure")
-    
+
     # Make call_next raise this exception
     async def _call_next(ctx):
         raise error
+
     call_next_mock.side_effect = _call_next
-    
+
     # First ensure the circuit is allowed to proceed
     mock_circuit_breaker.allow_request.return_value = True
 
@@ -627,14 +648,18 @@ async def test_middleware_exception_failure_type(
     # Assert
     mock_circuit_breaker.record_failure.assert_called_once()
     mock_circuit_breaker.record_success.assert_not_called()  # Ensure success wasn't called
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
 
 @pytest.mark.asyncio
 async def test_middleware_exception_failure_http_status(
-    circuit_breaker_middleware, mock_context, mock_circuit_breaker, default_cb_config, call_next_mock
+    circuit_breaker_middleware,
+    mock_context,
+    mock_circuit_breaker,
+    default_cb_config,
+    call_next_mock,
 ):
     """Test middleware records failure on HTTPError with specific status."""
     # Arrange
@@ -651,12 +676,13 @@ async def test_middleware_exception_failure_http_status(
         request=mock_request_for_error,
         response=mock_response_for_error,
     )
-    
+
     # Make call_next raise this exception
     async def _call_next(ctx):
         raise error
+
     call_next_mock.side_effect = _call_next
-    
+
     # First ensure the circuit is allowed to proceed
     mock_circuit_breaker.allow_request.return_value = True
 
@@ -670,7 +696,7 @@ async def test_middleware_exception_failure_http_status(
     # Assert
     mock_circuit_breaker.record_failure.assert_called_once()
     mock_circuit_breaker.record_success.assert_not_called()
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
@@ -683,12 +709,13 @@ async def test_middleware_exception_other(
     # Arrange
     # Create an exception instance that is not configured as a failure
     error = ValueError("Some other random error")
-    
+
     # Make call_next raise this exception
     async def _call_next(ctx):
         raise error
+
     call_next_mock.side_effect = _call_next
-    
+
     # First ensure the circuit is allowed to proceed
     mock_circuit_breaker.allow_request.return_value = True
 
@@ -702,7 +729,7 @@ async def test_middleware_exception_other(
     # Assert
     mock_circuit_breaker.record_failure.assert_not_called()
     mock_circuit_breaker.record_success.assert_not_called()  # Also ensure success wasn't called
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
@@ -724,10 +751,11 @@ async def test_middleware_exception_excluded(
 
     # Create a failure exception that would normally be recorded
     error = ConnectTimeoutError("Simulated timeout")  # This should be ignored
-    
+
     # Make call_next raise this exception
     async def _call_next(ctx):
         raise error
+
     call_next_mock.side_effect = _call_next
 
     # Act - call the middleware and handle the exception
@@ -740,7 +768,7 @@ async def test_middleware_exception_excluded(
     # Assert
     mock_circuit_breaker.record_failure.assert_not_called()
     mock_circuit_breaker.record_success.assert_not_called()
-    
+
     # Verify call_next was called
     call_next_mock.assert_called_once_with(mock_context)
 
@@ -765,7 +793,7 @@ async def test_middleware_scope_host(
             return_value=mock_circuit_breaker
         )
         mock_manager_instance.get_client_breaker = AsyncMock()
-        
+
         # Configure the mock circuit breaker
         mock_circuit_breaker.allow_request.return_value = True
 
@@ -773,11 +801,11 @@ async def test_middleware_scope_host(
         middleware = CircuitBreakerMiddleware(config=config)
         # Inject the mocked manager
         middleware._circuit_breaker_manager = mock_manager_instance
-        
+
         # Set up a simple call_next function that doesn't modify the response
         # This prevents a second call to _get_breaker in the middleware's response handling
         call_next_mock.side_effect = lambda ctx: ctx
-        
+
         # Verify the initial state
         mock_manager_instance.get_host_breaker.reset_mock()
         mock_manager_instance.get_client_breaker.reset_mock()
@@ -796,7 +824,7 @@ async def test_middleware_scope_host(
         )
         # Verify get_client_breaker was NOT called
         mock_manager_instance.get_client_breaker.assert_not_called()
-        
+
         # Verify call_next was called
         call_next_mock.assert_called_once_with(mock_context)
 
@@ -819,7 +847,7 @@ async def test_middleware_scope_client(
             return_value=mock_circuit_breaker
         )
         mock_manager_instance.get_host_breaker = AsyncMock()
-        
+
         # Configure the mock circuit breaker
         mock_circuit_breaker.allow_request.return_value = True
 
@@ -827,11 +855,11 @@ async def test_middleware_scope_client(
         middleware = CircuitBreakerMiddleware(config=config)
         # Inject the mocked manager
         middleware._circuit_breaker_manager = mock_manager_instance
-        
+
         # Set up a simple call_next function that doesn't modify the response
         # This prevents a second call to _get_breaker in the middleware's response handling
         call_next_mock.side_effect = lambda ctx: ctx
-        
+
         # Verify the initial state
         mock_manager_instance.get_client_breaker.reset_mock()
         mock_manager_instance.get_host_breaker.reset_mock()
@@ -849,7 +877,7 @@ async def test_middleware_scope_client(
         )
         # Verify get_host_breaker was NOT called
         mock_manager_instance.get_host_breaker.assert_not_called()
-        
+
         # Verify call_next was called
         call_next_mock.assert_called_once_with(mock_context)
 
@@ -1030,17 +1058,18 @@ async def test_middleware_concurrent_request_processing():
 async def test_lifecycle_methods(circuit_breaker_middleware):
     """Test initialize and shutdown lifecycle methods."""
     config = {"key": "value"}  # Some arbitrary config
-    
+
     # Test initialize
     await circuit_breaker_middleware.initialize(config)
     # No specific assertions needed as these are no-op methods
-    
+
     # Test shutdown
     await circuit_breaker_middleware.shutdown()
     # No specific assertions needed as these are no-op methods
-    
+
     # Test protocol compliance
     from rehttpx.middleware.interface import LifecycleMiddleware
+
     assert isinstance(circuit_breaker_middleware, LifecycleMiddleware)
 
 
@@ -1083,16 +1112,16 @@ async def test_middleware_integration_full_request_lifecycle():
 
     # 1. Test successful request path
     context = create_context()
-    
+
     # Create a call_next function that adds a successful response
     async def success_call_next(ctx):
         ctx.response = Response(
             status_code=200, content=b"Success", request=ctx.request
         )
         return ctx
-    
+
     success_next = AsyncMock(side_effect=success_call_next)
-    
+
     # Process through middleware
     await middleware(context, success_next)
     success_next.assert_called_once_with(context)
@@ -1103,14 +1132,14 @@ async def test_middleware_integration_full_request_lifecycle():
 
     # Create new contexts for consecutive calls
     failure_contexts = [create_context() for _ in range(4)]
-    
+
     # Create a call_next function that adds a failure response
     async def failure_call_next(ctx):
         ctx.response = Response(
             status_code=500, content=b"Failure", request=ctx.request
         )
         return ctx
-    
+
     # Process first 3 requests (should succeed as circuit not open yet)
     for i in range(3):
         failure_next = AsyncMock(side_effect=failure_call_next)
@@ -1163,7 +1192,7 @@ async def test_middleware_integration_full_request_lifecycle():
         # Create a new context for half-open test
         half_open_context = create_context()
         metrics_collector.reset_mock()  # Reset mock for this step
-        
+
         # Create a call_next that adds a success response
         half_open_next = AsyncMock(side_effect=success_call_next)
 

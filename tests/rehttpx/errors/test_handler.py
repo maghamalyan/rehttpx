@@ -45,9 +45,8 @@ from rehttpx.errors.exceptions import (
     WriteTimeoutError,
     HttpConnectionError,
     # Simplified models for error handling
-    SimpleRequest,
-    SimpleResponse,
 )
+from rehttpx.errors import SimpleRequest, SimpleResponse
 from rehttpx.client import Response, Request
 
 # --- Fixtures ---

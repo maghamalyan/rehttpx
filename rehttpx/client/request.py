@@ -1,6 +1,6 @@
 from typing import Dict, Optional, Any, Union
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import Field, HttpUrl, field_validator, BaseModel
 
 
 class Request(BaseModel):

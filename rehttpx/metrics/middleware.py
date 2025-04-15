@@ -29,11 +29,11 @@ from ..metrics import MetricsCollector
 
 class MetricsMiddleware(LifecycleMiddleware):
     """Callable middleware for collecting request metrics.
-    
+
     This middleware implements the LifecycleMiddleware protocol for metrics collection.
     It tracks request timing, counts, status codes and errors, delegating to a
     MetricsCollector for centralized metrics recording.
-    
+
     Features:
     - Calculates request duration
     - Records response status codes
@@ -55,9 +55,9 @@ class MetricsMiddleware(LifecycleMiddleware):
 
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with configuration settings.
-        
+
         This method performs any necessary setup for the metrics collector.
-        
+
         Args:
             config: Dictionary containing configuration settings
         """
@@ -68,7 +68,7 @@ class MetricsMiddleware(LifecycleMiddleware):
     async def __call__(
         self,
         context: RequestContext,
-        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]],
     ) -> RequestContext:
         """Process the request through this middleware.
 
@@ -98,7 +98,7 @@ class MetricsMiddleware(LifecycleMiddleware):
         # Call the next middleware
         try:
             context = await call_next(context)
-            
+
             # Process successful response
             # Calculate elapsed time
             end_time = time.monotonic()
@@ -142,11 +142,11 @@ class MetricsMiddleware(LifecycleMiddleware):
                         "circuit_breaker_opened"
                     ]
                 )
-                
+
         except Exception as e:
             # Store error in context
             context.error = e
-            
+
             # Calculate elapsed time
             end_time = time.monotonic()
             elapsed_ms = (end_time - context.start_time) * 1000
@@ -182,15 +182,15 @@ class MetricsMiddleware(LifecycleMiddleware):
                         "circuit_breaker_opened"
                     ]
                 )
-            
+
             # Re-raise the error
             raise
-            
+
         return context
 
     async def shutdown(self) -> None:
         """Clean up resources used by the middleware.
-        
+
         This method closes any connections or resources associated with the
         metrics collector.
         """

@@ -19,8 +19,7 @@ from .client import Client
 from .models import RequestMetrics
 from .client.result import Result
 from .client.response import Response
-from .client.reuest import Request
-from .middleware.context import RequestContext
+from .client.request import Request
 
 # Configuration
 from .config import (
@@ -86,24 +85,36 @@ from .middleware import (
 )
 
 # Circuit breaker
-from .circuit_breaker import CircuitBreaker, CircuitState, GlobalCircuitBreakerManager
+from .circuit_breaker import (
+    CircuitBreaker,
+    CircuitState,
+    GlobalCircuitBreakerManager,
+    CircuitBreakerMiddleware,
+)
 
 # Rate limiting
-from .rate_limit.bucket import TokenBucket
-from .rate_limit.manager import GlobalRateLimitManager
+from .rate_limit import TokenBucket, GlobalRateLimitManager, RateLimitMiddleware
 
 # Metrics
-from .metrics import MetricsCollector, MetricsExporter, DictionaryExporter
-from .metrics.collector import MetricKeys
+from .metrics import (
+    MetricsCollector,
+    MetricsExporter,
+    DictionaryExporter,
+    MetricKeys,
+)
+from .metrics.middleware import MetricsMiddleware
 
 # Cache
-from .cache import CacheBackend, MemoryCacheBackend, RedisCacheBackend
+from .cache import CacheBackend, MemoryCacheBackend, RedisCacheBackend, CacheMiddleware
 
 __version__ = "0.1.0"
 
 __all__ = [
     # Core
     "Client",
+    "Result",
+    "Response",
+    "Request",
     "__version__",
     # Models
     "RequestMetrics",
@@ -155,26 +166,28 @@ __all__ = [
     "TokenBucketError",
     # Middleware
     "Middleware",
-    "DEFAULT_MIDDLEWARE_CHAIN",
-    "CacheMiddleware",
-    "MetricsMiddleware",
-    "CircuitBreakerMiddleware",
-    "RateLimitMiddleware",
-    "RetryMiddleware",
+    "MiddlewareChain",
+    "CallableMiddleware",
+    "LifecycleMiddleware",
+    "RequestContext",
     # Metrics
     "MetricsCollector",
     "MetricsExporter",
     "DictionaryExporter",
     "MetricKeys",
+    "MetricsMiddleware",
     # Cache
     "CacheBackend",
     "MemoryCacheBackend",
     "RedisCacheBackend",
+    "CacheMiddleware",
     # Circuit breaker
     "CircuitBreaker",
     "CircuitState",
     "GlobalCircuitBreakerManager",
+    "CircuitBreakerMiddleware",
     # Rate limiting
     "TokenBucket",
     "GlobalRateLimitManager",
+    "RateLimitMiddleware",
 ]

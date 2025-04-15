@@ -39,7 +39,7 @@ logger = logging.getLogger("rehttpx")
 
 class RetryMiddleware(LifecycleMiddleware):
     """Callable middleware for retrying failed requests.
-    
+
     This middleware implements the LifecycleMiddleware protocol to provide
     automatic retry functionality for failed HTTP requests. It uses configurable
     policies to determine when to retry and how long to wait between attempts.
@@ -69,9 +69,9 @@ class RetryMiddleware(LifecycleMiddleware):
 
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with configuration settings.
-        
+
         This method performs any necessary setup for the retry middleware.
-        
+
         Args:
             config: Dictionary containing configuration settings
         """
@@ -81,7 +81,7 @@ class RetryMiddleware(LifecycleMiddleware):
     async def __call__(
         self,
         context: RequestContext,
-        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]],
     ) -> RequestContext:
         """Process the request through this middleware.
 
@@ -94,28 +94,28 @@ class RetryMiddleware(LifecycleMiddleware):
         """
         # Track retry count in context
         retry_count = 0
-        
+
         while True:
             try:
                 # Call the next middleware in the chain
                 return await call_next(context)
-                
+
             except Exception as e:
                 # Store the error in the context
                 context.error = e
-                
+
                 # Process the exception - decide whether to retry
                 request_id = context.request_id
                 error = context.error
                 logger.error(
                     f"[{request_id}] Error processing request: {error}", exc_info=error
                 )
-                
+
                 # Check if exception is retryable BEFORE incrementing count
                 if not self._is_retryable(context):
                     logger.debug(f"[{request_id}] Exception not retryable, raising.")
                     raise
-                
+
                 # Increment retry count
                 retry_count += 1
                 context.metrics.retry_attempts = retry_count
@@ -126,11 +126,15 @@ class RetryMiddleware(LifecycleMiddleware):
                         MetricKeys.RETRY_ATTEMPTS
                     )
 
-                logger.info(f"[{request_id}] Retry attempt {retry_count}/{self.max_retries}")
+                logger.info(
+                    f"[{request_id}] Retry attempt {retry_count}/{self.max_retries}"
+                )
 
                 # Check if we've reached max retries
                 if retry_count > self.max_retries:
-                    logger.warning(f"[{request_id}] Max retries reached ({self.max_retries})")
+                    logger.warning(
+                        f"[{request_id}] Max retries reached ({self.max_retries})"
+                    )
                     message = f"Max retries ({self.max_retries}) exceeded for request: {context.request.method} {context.request.url_str}"
 
                     # Create RetryLimitExceeded with original error properly set
@@ -184,7 +188,7 @@ class RetryMiddleware(LifecycleMiddleware):
 
     async def shutdown(self) -> None:
         """Clean up resources used by the middleware.
-        
+
         This method handles any necessary cleanup when the middleware is being removed.
         """
         # No cleanup needed for retry middleware

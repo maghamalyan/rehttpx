@@ -53,7 +53,7 @@ class CallableMiddleware(Protocol):
     async def __call__(
         self,
         context: RequestContext,
-        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]],
     ) -> RequestContext:
         """Process the request through this middleware.
 
@@ -70,23 +70,23 @@ class CallableMiddleware(Protocol):
 @runtime_checkable
 class LifecycleMiddleware(CallableMiddleware, Protocol):
     """Protocol for middleware with initialization and cleanup lifecycle methods.
-    
+
     This protocol extends the basic CallableMiddleware protocol with methods for initialization
     and cleanup. Middleware implementing this protocol can perform setup operations
     when created and clean up resources when no longer needed. This is particularly
     useful for middleware that needs to establish connections to external services
     like databases, caches, or message queues.
-    
+
     Example:
         ```python
         class DatabaseMiddleware:
             def __init__(self, connection_string: str):
                 self.connection_string = connection_string
                 self.db_connection = None
-                
+
             async def initialize(self, config: Dict[str, Any]) -> None:
                 self.db_connection = await create_connection(self.connection_string)
-                
+
             async def __call__(
                 self,
                 context: RequestContext,
@@ -95,29 +95,29 @@ class LifecycleMiddleware(CallableMiddleware, Protocol):
                 # Attach db connection to context
                 context.custom_data["db"] = self.db_connection
                 return await call_next(context)
-                
+
             async def shutdown(self) -> None:
                 if self.db_connection:
                     await self.db_connection.close()
                     self.db_connection = None
         ```
     """
-    
+
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with configuration settings.
-        
+
         This method is called once when the middleware is added to the pipeline,
-        before any requests are processed. Use it to set up resources like 
+        before any requests are processed. Use it to set up resources like
         database connections, cache clients, or other external services.
-        
+
         Args:
             config: Dictionary containing configuration settings
         """
         ...
-    
+
     async def shutdown(self) -> None:
         """Clean up resources used by the middleware.
-        
+
         This method is called when the middleware is being removed or when the
         application is shutting down. Use it to close connections, flush buffers,
         or perform any other necessary cleanup operations.
@@ -140,10 +140,10 @@ Example:
         if isinstance(middleware, LifecycleMiddleware):
             # Initialize the middleware with configuration
             await middleware.initialize(app.config)
-            
+
             # Register shutdown hook for cleanup
             app.on_shutdown(middleware.shutdown)
-            
+
         # Add the middleware to the pipeline
         app.middleware_stack.append(middleware)
     ```

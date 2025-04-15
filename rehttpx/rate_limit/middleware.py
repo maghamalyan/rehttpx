@@ -27,7 +27,8 @@ from pydantic import ValidationError
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
 from ..config import RateLimitConfig
-from ..errors.exceptions import SimpleRequest, RateLimitError, TokenBucketError
+from ..errors.exceptions import RateLimitError, TokenBucketError
+from ..errors import SimpleRequest
 from ..metrics import MetricKeys
 from ..rate_limit import GlobalRateLimitManager
 from .. import logging as http_logging
@@ -65,9 +66,9 @@ class RateLimitMiddleware(LifecycleMiddleware):
 
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with configuration settings.
-        
+
         This method performs any necessary setup for the rate limit manager.
-        
+
         Args:
             config: Dictionary containing configuration settings
         """
@@ -78,7 +79,7 @@ class RateLimitMiddleware(LifecycleMiddleware):
     async def __call__(
         self,
         context: RequestContext,
-        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]],
     ) -> RequestContext:
         """Process the request through this middleware.
 
@@ -157,7 +158,7 @@ class RateLimitMiddleware(LifecycleMiddleware):
             # Set the error on the context
             context.error = e
             context.metrics.was_rate_limited = True  # Mark as rate limited
-            
+
             # Raise the error to stop processing
             raise context.error
 
@@ -173,7 +174,7 @@ class RateLimitMiddleware(LifecycleMiddleware):
             )
             context.error = error
             logger.warning(f"[{context.request_id}] Rate limit error: {error}")
-            
+
             # Raise the error to stop processing
             raise context.error
 
@@ -182,7 +183,7 @@ class RateLimitMiddleware(LifecycleMiddleware):
 
     async def shutdown(self) -> None:
         """Clean up resources used by the middleware.
-        
+
         This method closes any connections or resources associated with the
         rate limit manager.
         """

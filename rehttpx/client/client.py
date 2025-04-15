@@ -23,10 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Union
 import httpx
 from pydantic import BaseModel, HttpUrl
 from urllib.parse import urljoin
-from .. import logging as http_logging
-from ..middleware.context import RequestContext
-from ..middleware.chain import MiddlewareChain
-from ..middleware.interface import Middleware, LifecycleMiddleware
+from ..middleware import MiddlewareChain, Middleware, RequestContext
 from ..cache import CacheBackend
 from ..config import ClientConfig, MemoryCacheOptions, RedisCacheOptions, TimeoutConfig
 from ..errors import (
@@ -34,19 +31,20 @@ from ..errors import (
     ErrorHandler,
     HTTPError,
     RequestTimeoutError,
-    SimpleRequest,
     ValidationError,
-    SimpleResponse,
 )
+from ..errors.models import SimpleRequest, SimpleResponse
 from ..metrics import MetricsCollector, MetricsExporter
 from ..cache.middleware import CacheMiddleware
 from ..metrics.middleware import MetricsMiddleware
 from ..circuit_breaker.middleware import CircuitBreakerMiddleware
 from ..rate_limit.middleware import RateLimitMiddleware
 from ..retry.middleware import RetryMiddleware
-from .reuest import Request
+from .request import Request
 from .response import Response
 from .result import Result
+from .. import logging as http_logging
+
 
 logger = logging.getLogger("rehttpx")
 
@@ -636,7 +634,7 @@ class Client:
         pipeline_start_time = time.monotonic()
         try:
             context = await self._middleware_chain.invoke(context)
-            
+
             # If no response in context after middleware, make the HTTP request
             if context.response is None and context.error is None:
                 await make_http_request(context)
@@ -644,7 +642,7 @@ class Client:
             # If an error wasn't already set in the context, set it now
             if context.error is None:
                 context.error = e
-                
+
             # Not re-raising here as we'll handle the error in the result creation
 
         # Create the result object

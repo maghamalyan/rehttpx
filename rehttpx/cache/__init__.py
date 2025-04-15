@@ -16,9 +16,11 @@ expiration, proper resource management, and efficient storage/retrieval.
 from .base import CacheBackend
 from .memory import MemoryCacheBackend
 from .redis_cache import RedisCacheBackend
+from .middleware import CacheMiddleware
 
 __all__ = [
     "CacheBackend",
     "MemoryCacheBackend",
     "RedisCacheBackend",
+    "CacheMiddleware",
 ]

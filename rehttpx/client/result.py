@@ -2,8 +2,9 @@ from typing import TypeVar, Generic, Optional
 
 from pydantic import BaseModel, Field, field_validator
 
-from .reuest import Request
+from .request import Request
 from .response import Response
+from ..models import RequestMetrics
 
 T = TypeVar("T", bound=(BaseModel | None))
 
@@ -76,6 +77,9 @@ class Result(BaseModel, Generic[T]):
     error: Optional[BaseException] = Field(
         default=None,
         description="Exception that occurred during processing (if failed)",
+    )
+    metrics: Optional[RequestMetrics] = Field(
+        default=None, description="Performance metrics collected during the request"
     )
 
     model_config = {"arbitrary_types_allowed": True}

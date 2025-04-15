@@ -11,5 +11,6 @@ The primary components are:
 
 from .bucket import TokenBucket
 from .manager import GlobalRateLimitManager
+from .middleware import RateLimitMiddleware
 
-__all__ = ["TokenBucket", "GlobalRateLimitManager"]
+__all__ = ["TokenBucket", "GlobalRateLimitManager", "RateLimitMiddleware"]

@@ -4,7 +4,7 @@ from typing import Dict, Optional, List, Any
 from httpx import codes
 from pydantic import BaseModel, Field, field_validator
 
-from .reuest import Request
+from .request import Request
 
 
 class Response(BaseModel):

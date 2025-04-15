@@ -17,14 +17,13 @@ Key features:
 
 import logging
 import re
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional
 
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
 from ..circuit_breaker.breaker import CircuitBreaker, GlobalCircuitBreakerManager
 from ..config import CircuitBreakerConfig
-from ..errors import CircuitBreakerError, HTTPError
-from ..errors.exceptions import SimpleRequest
+from ..errors import CircuitBreakerError, HTTPError, SimpleRequest
 from ..metrics import MetricKeys
 from .. import logging as http_logging
 
@@ -33,7 +32,7 @@ logger = logging.getLogger("rehttpx")
 
 class CircuitBreakerMiddleware(LifecycleMiddleware):
     """Callable middleware implementing the circuit breaker pattern.
-    
+
     This middleware implements the LifecycleMiddleware protocol for the circuit breaker
     pattern. It helps prevent cascading failures by monitoring for errors and
     temporarily blocking requests when failure thresholds are exceeded.
@@ -70,9 +69,9 @@ class CircuitBreakerMiddleware(LifecycleMiddleware):
 
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with configuration settings.
-        
+
         This method performs any necessary setup for the circuit breaker manager.
-        
+
         Args:
             config: Dictionary containing configuration settings
         """
@@ -83,7 +82,7 @@ class CircuitBreakerMiddleware(LifecycleMiddleware):
     async def __call__(
         self,
         context: RequestContext,
-        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]],
     ) -> RequestContext:
         """Process the request through this middleware.
 
@@ -119,7 +118,7 @@ class CircuitBreakerMiddleware(LifecycleMiddleware):
                 f"Circuit will attempt recovery after {self.recovery_timeout}s."
             )
 
-            error = CircuitBreakerError(
+            error: Exception = CircuitBreakerError(
                 message=error_message,
                 request=simple_request,
                 details={
@@ -152,7 +151,7 @@ class CircuitBreakerMiddleware(LifecycleMiddleware):
         # Call the next middleware in the chain
         try:
             context = await call_next(context)
-            
+
             # Process response if there's no error
             if context.response and not context.error:
                 # Skip for excluded paths (recheck as URL might have changed)
@@ -186,11 +185,11 @@ class CircuitBreakerMiddleware(LifecycleMiddleware):
                         logger.debug(
                             f"[{context.request_id}] Circuit breaker success recorded for {host}"
                         )
-            
+
         except Exception as e:
             # Store the error in the context
             context.error = e
-            
+
             # Process the exception for circuit breaker purposes
             # Skip if no error
             if not context.error:
@@ -245,15 +244,15 @@ class CircuitBreakerMiddleware(LifecycleMiddleware):
                     f"[{context.request_id}] Exception not considered a circuit breaker failure: "
                     f"{type(error).__name__}"
                 )
-            
+
             # Re-raise the error
             raise
-            
+
         return context
 
     async def shutdown(self) -> None:
         """Clean up resources used by the middleware.
-        
+
         This method closes any connections or resources associated with the
         circuit breaker manager.
         """

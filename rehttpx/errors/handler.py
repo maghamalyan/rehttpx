@@ -82,10 +82,10 @@ from .exceptions import (
     RequestTimeoutError,
     HttpConnectionError,
     # Simplified models for error handling
-    SimpleRequest,
-    SimpleResponse,
 )
-from ..client import Request, Response
+from . import SimpleRequest, SimpleResponse
+from ..client.request import Request
+from ..client.response import Response
 
 
 class ErrorHandler:

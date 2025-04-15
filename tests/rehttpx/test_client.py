@@ -14,7 +14,6 @@ from rehttpx.errors import (
 )
 from rehttpx.middleware import RequestContext, CallableMiddleware
 from rehttpx.client.result import Result
-from rehttpx.middleware import Middleware
 from rehttpx.metrics import MetricsExporter, MetricsCollector
 from rehttpx.metrics.middleware import MetricsMiddleware
 from rehttpx.circuit_breaker.middleware import CircuitBreakerMiddleware
@@ -118,9 +117,7 @@ def test_client_init_custom_error_handler(default_client_config):
 def test_client_init_metrics_exporter(default_client_config):
     """Test that AsyncHTTPClient initializes with a custom MetricsExporter."""
     custom_exporter = CustomMetricsExporter()
-    client = Client(
-        config=default_client_config, metrics_exporter=custom_exporter
-    )
+    client = Client(config=default_client_config, metrics_exporter=custom_exporter)
 
     assert client.metrics_exporter is custom_exporter
 
@@ -201,8 +198,10 @@ def test_client_get_middleware(default_client_config):
 
     # Test retrieving a non-existent middleware
     class NonExistentMiddleware(CallableMiddleware):
-        async def __call__(self, context: RequestContext, next_call: Callable) -> RequestContext:
-            return await next_call(context) # pragma: no cover
+        async def __call__(
+            self, context: RequestContext, next_call: Callable
+        ) -> RequestContext:
+            return await next_call(context)  # pragma: no cover
 
     assert client.get_middleware(NonExistentMiddleware) is None
 

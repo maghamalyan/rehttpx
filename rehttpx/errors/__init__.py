@@ -79,14 +79,15 @@ from .exceptions import (
     RetryLimitExceeded,
     TooManyRedirects,
     # Model classes for error handling
-    SimpleRequest,
-    SimpleResponse,
 )
+from .models import SimpleRequest, SimpleResponse
 from .handler import ErrorHandler
 
 __all__ = [
     # Error handler
     "ErrorHandler",
+    "SimpleResponse",
+    "SimpleRequest",
     # Base exception classes
     "HTTPError",
     "NetworkError",
@@ -150,6 +151,4 @@ __all__ = [
     "RetryLimitExceeded",
     "TooManyRedirects",
     # Model classes for error handling
-    "SimpleRequest",
-    "SimpleResponse",
 ]
