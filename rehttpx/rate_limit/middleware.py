@@ -1,5 +1,5 @@
 """
-Rate limiting middleware for controlling request frequency.
+Rate limiting middleware using the LifecycleMiddleware protocol.
 
 This module provides a middleware component that implements client-side rate
 limiting using the token bucket algorithm. Rate limiting helps prevent
@@ -20,41 +20,39 @@ limits per target host.
 """
 
 import logging
+from typing import Any, Awaitable, Callable, Dict
 
 from pydantic import ValidationError
 
-from .. import logging as http_logging
-from .context import RequestContext
+from ..middleware.interface import LifecycleMiddleware
+from ..middleware.context import RequestContext
 from ..config import RateLimitConfig
 from ..errors.exceptions import SimpleRequest, RateLimitError, TokenBucketError
 from ..metrics import MetricKeys
 from ..rate_limit import GlobalRateLimitManager
-from .base import Middleware
+from .. import logging as http_logging
 
 logger = logging.getLogger("rehttpx")
 
 
-class RateLimitMiddleware(Middleware):
-    """Middleware for client-side rate limiting.
+class RateLimitMiddleware(LifecycleMiddleware):
+    """Callable middleware for client-side rate limiting.
 
-    This middleware uses token bucket algorithm to limit request rates
-    at client-side. It supports global limiting per client as well as
-    per-host limiting for finer control.
+    This middleware implements the LifecycleMiddleware protocol to provide
+    client-side rate limiting using the token bucket algorithm. It supports
+    global limiting per client as well as per-host limiting for finer control.
     """
 
     def __init__(
         self,
         config: RateLimitConfig,
         client_id: str = "default",
-        raise_on_limit: bool = False,
     ):
         """Initialize the rate limit middleware.
 
         Args:
             config: Rate limit configuration
             client_id: Unique identifier for the client instance
-            raise_on_limit: If True, immediately raise TokenBucketError when rate limit is exceeded
-                           If False, wait for the appropriate time before continuing
         """
         self.calls_per_second = config.calls_per_second
         self.max_burst = config.max_burst
@@ -65,34 +63,31 @@ class RateLimitMiddleware(Middleware):
         # Use the global rate limit manager
         self._rate_limit_manager = GlobalRateLimitManager()
 
-    def _get_bucket_name(self, context: RequestContext, bucket) -> str:
-        """Get a descriptive name for the token bucket.
-
-        Returns:
-            A string describing the bucket scope and limits
+    async def initialize(self, config: Dict[str, Any]) -> None:
+        """Initialize the middleware with configuration settings.
+        
+        This method performs any necessary setup for the rate limit manager.
+        
+        Args:
+            config: Dictionary containing configuration settings
         """
-        scope_str = f"{self.scope}"
-        if self.scope == "client":
-            scope_str += f":{self.client_id}"
+        # Initialize rate limit manager if it has an initialize method
+        if hasattr(self._rate_limit_manager, "initialize"):
+            await self._rate_limit_manager.initialize()
 
-        return f"{scope_str}@{self.calls_per_second}rps(burst:{self.max_burst})"
-
-    async def process_request(self, context: RequestContext) -> RequestContext:
-        """Apply rate limiting to requests.
-
-        Gets the appropriate token bucket based on scope configuration,
-        then tries to consume a token. If not enough tokens are available,
-        either waits for the appropriate time or raises an exception,
-        depending on the middleware configuration.
+    async def __call__(
+        self,
+        context: RequestContext,
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+    ) -> RequestContext:
+        """Process the request through this middleware.
 
         Args:
-            context: The request context
+            context: The current request context
+            call_next: Function to call the next middleware in the chain
 
         Returns:
-            The (possibly modified) request context
-
-        Raises:
-            TokenBucketError: If raise_on_limit=True and rate limit is exceeded
+            The processed request context
         """
         try:
             # Get the appropriate token bucket from the global manager based on scope
@@ -108,10 +103,7 @@ class RateLimitMiddleware(Middleware):
                 )
                 bucket_name = self._get_bucket_name(context, bucket)
 
-            # --- Add logging ---
-            # print(f"DEBUG: Middleware {self.client_id}: Calling bucket.consume with raise_on_limit={self.raise_on_limit}")
-            # --- End logging ---
-
+            # Try to consume a token
             wait_time = await bucket.consume(
                 tokens=1,
                 raise_on_limit=self.raise_on_limit,
@@ -134,12 +126,12 @@ class RateLimitMiddleware(Middleware):
                     },
                 )
 
-                # Record metric in collector using the public API
+                # Record metric in collector
                 if context.metrics_collector:
                     await context.metrics_collector.record_middleware_metric(
                         MetricKeys.RATE_LIMITED
                     )
-                    # Set the rate limited flag directly in context.metrics for immediate access
+                    # Set the rate limited flag directly in context.metrics
                     context.metrics.was_rate_limited = True
 
         except TokenBucketError as e:
@@ -149,7 +141,6 @@ class RateLimitMiddleware(Middleware):
                 f"[{context.request_id}] Token bucket rate limit exceeded: {e.bucket_name}, wait_time={e.wait_time}s"
             )
             # Add request info to the exception for potential later use/logging
-            # Ensure the URL is valid (using HttpUrl from test setup helps)
             try:
                 e.request = SimpleRequest(
                     method=context.request.method, url=context.request.url
@@ -163,9 +154,12 @@ class RateLimitMiddleware(Middleware):
             # Set status code before assigning to context
             e.status_code = 429
 
-            # Set the error on the context instead of re-raising
+            # Set the error on the context
             context.error = e
             context.metrics.was_rate_limited = True  # Mark as rate limited
+            
+            # Raise the error to stop processing
+            raise context.error
 
         except ValueError as e:
             # Token request exceeds maximum, set rate limit error
@@ -179,27 +173,31 @@ class RateLimitMiddleware(Middleware):
             )
             context.error = error
             logger.warning(f"[{context.request_id}] Rate limit error: {error}")
+            
+            # Raise the error to stop processing
+            raise context.error
 
-        return context
+        # Call the next middleware in the chain
+        return await call_next(context)
 
-    async def process_exception(self, context: RequestContext) -> RequestContext:
-        """Process exceptions from rate limiting.
+    async def shutdown(self) -> None:
+        """Clean up resources used by the middleware.
+        
+        This method closes any connections or resources associated with the
+        rate limit manager.
+        """
+        # Clean up rate limit manager
+        if hasattr(self._rate_limit_manager, "close"):
+            await self._rate_limit_manager.close()
 
-        This method handles any TokenBucketError exceptions that might be raised
-        during request processing.
-
-        Args:
-            context: The request context containing the error in context.error
+    def _get_bucket_name(self, context: RequestContext, bucket) -> str:
+        """Get a descriptive name for the token bucket.
 
         Returns:
-            The (possibly modified) request context
+            A string describing the bucket scope and limits
         """
-        error = context.error
-        if isinstance(error, TokenBucketError):
-            # Log detailed information
-            logger.info(
-                f"[{context.request_id}] Rate limit enforced by token bucket "
-                f"({error.bucket_name}), wait_time: {error.wait_time}s"
-            )
+        scope_str = f"{self.scope}"
+        if self.scope == "client":
+            scope_str += f":{self.client_id}"
 
-        return context
+        return f"{scope_str}@{self.calls_per_second}rps(burst:{self.max_burst})"

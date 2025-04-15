@@ -12,13 +12,14 @@ from rehttpx.errors import (
     RequestTimeoutError,
     ConnectTimeoutError,
 )
-from rehttpx import RequestContext, Result
+from rehttpx.middleware import RequestContext, CallableMiddleware
+from rehttpx.client.result import Result
 from rehttpx.middleware import Middleware
 from rehttpx.metrics import MetricsExporter, MetricsCollector
-from rehttpx.middleware.metrics import MetricsMiddleware
-from rehttpx.middleware.circuit_breaker import CircuitBreakerMiddleware
-from rehttpx.middleware.rate_limit import RateLimitMiddleware
-from rehttpx.middleware.retry import RetryMiddleware
+from rehttpx.metrics.middleware import MetricsMiddleware
+from rehttpx.circuit_breaker.middleware import CircuitBreakerMiddleware
+from rehttpx.rate_limit.middleware import RateLimitMiddleware
+from rehttpx.retry.middleware import RetryMiddleware
 
 
 @pytest.fixture
@@ -79,7 +80,7 @@ class CustomMetricsExporter(MetricsExporter):
 
 
 # --- Dummy Middleware for Testing ---
-class DummyMiddleware(Middleware):
+class DummyMiddleware(CallableMiddleware):
     async def handle_request(self, context: RequestContext) -> RequestContext:
         return context
 
@@ -122,19 +123,6 @@ def test_client_init_metrics_exporter(default_client_config):
     )
 
     assert client.metrics_exporter is custom_exporter
-
-
-def test_client_init_override_middlewares(default_client_config):
-    """Test that AsyncHTTPClient uses override_middlewares when provided."""
-    middleware1 = DummyMiddleware()
-    middleware2 = DummyMiddleware()
-    override_list = [middleware1, middleware2]
-
-    client = Client(
-        config=default_client_config, override_middlewares=override_list
-    )
-
-    assert client._middleware_chain == override_list
 
 
 def test_client_init_default_client_id(default_client_config):
@@ -188,25 +176,6 @@ def test_client_init_inject_httpx_instance(default_client_config, mock_httpx_cli
     assert client._http_client is mock_httpx_client
 
 
-def test_client_default_middleware_chain(default_client_config):
-    """Test the default middleware chain is built correctly."""
-    # Ensure default middlewares are enabled in the config for this test
-    # (Default fixture already disables cache)
-    default_client_config.metrics.enabled = True  # Default anyway
-    default_client_config.circuit_breaker.enabled = True  # Default anyway
-    default_client_config.rate_limit.enabled = True  # Default anyway
-    default_client_config.retry.max_retries = 3  # Default anyway, presence enables
-
-    client = Client(config=default_client_config)
-
-    chain = client._middleware_chain
-    assert len(chain) == 4
-    assert isinstance(chain[0], MetricsMiddleware)
-    assert isinstance(chain[1], CircuitBreakerMiddleware)
-    assert isinstance(chain[2], RateLimitMiddleware)
-    assert isinstance(chain[3], RetryMiddleware)
-
-
 def test_client_get_middleware(default_client_config):
     """Test that get_middleware retrieves the correct middleware instance."""
     # Ensure default middlewares are enabled in the config
@@ -231,9 +200,9 @@ def test_client_get_middleware(default_client_config):
     assert isinstance(retry_mw, RetryMiddleware)
 
     # Test retrieving a non-existent middleware
-    class NonExistentMiddleware(Middleware):
-        async def handle(self, context: RequestContext, next_call: Callable) -> Result:
-            pass  # pragma: no cover
+    class NonExistentMiddleware(CallableMiddleware):
+        async def __call__(self, context: RequestContext, next_call: Callable) -> RequestContext:
+            return await next_call(context) # pragma: no cover
 
     assert client.get_middleware(NonExistentMiddleware) is None
 

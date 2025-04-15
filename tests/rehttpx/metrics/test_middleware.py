@@ -1,14 +1,15 @@
 import pytest
 import time
 import asyncio
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 # Import necessary classes
-from rehttpx.middleware.metrics import MetricsMiddleware
+from rehttpx.metrics.middleware import MetricsMiddleware
 from rehttpx.config import MetricsConfig, ClientConfig
 from rehttpx.metrics import MetricsCollector, MetricKeys
 from rehttpx.client import Response, Request
 from rehttpx.middleware import RequestContext
+from rehttpx.middleware.interface import LifecycleMiddleware, CallableMiddleware
 
 
 # --- Fixtures ---
@@ -54,23 +55,34 @@ def mock_response(real_context):
     return Response(status_code=200, content=b"OK", request=real_context.request)
 
 
+@pytest.fixture
+def call_next_mock():
+    """Mock function for the next middleware in the chain."""
+    async def _call_next(context):
+        # Default implementation just returns the context unchanged
+        return context
+    return AsyncMock(side_effect=_call_next)
+
+
 # --- Test Cases ---
 
 
 @pytest.mark.asyncio
 async def test_process_request_sets_collector(
-    metrics_middleware, real_context, metrics_collector
+    metrics_middleware, real_context, metrics_collector, call_next_mock
 ):
-    """Test that process_request sets the metrics collector on the context."""
+    """Test that middleware sets the metrics collector on the context."""
     # Arrange
     # Ensure the context doesn't have the collector set initially (as per real_context fixture)
     assert real_context.metrics_collector is None
+    call_next_mock.return_value = real_context
 
-    # Act
-    result = await metrics_middleware.process_request(real_context)
+    # Act - call the middleware directly using __call__
+    result = await metrics_middleware(real_context, call_next_mock)
 
     # Assert
     assert result.metrics_collector is metrics_collector
+    call_next_mock.assert_called_once_with(real_context)
 
 
 @pytest.mark.asyncio
@@ -89,11 +101,16 @@ async def test_direct_metrics_access(metrics_config):
     context.response.status_code = 200
     context.error = None
 
-    # Process the request first
-    await middleware.process_request(context)
+    # Create a mock for call_next
+    async def _call_next(ctx):
+        # In a real middleware chain, the next middleware would run here
+        # For this test, we'll modify the context to simulate a response
+        context.response.status_code = 200
+        return ctx
+    call_next_mock = AsyncMock(side_effect=_call_next)
 
-    # Then process the response
-    await middleware.process_response(context)
+    # Process via the __call__ method
+    await middleware(context, call_next_mock)
 
     # Verify metrics were recorded correctly
     summary = await collector.get_summary()
@@ -109,19 +126,27 @@ async def test_middleware_no_nested_locks(metrics_config):
     collector = MetricsCollector()
     middleware = MetricsMiddleware(config=metrics_config, metrics_collector=collector)
 
-    # Create a context with a response
-    context = MagicMock(spec=RequestContext)
-    context.start_time = time.monotonic() - 0.5
-    context.metrics = MagicMock()
-    context.metrics.total_duration_ms = None
-    context.response = MagicMock()
-    context.response.status_code = 200
-    context.error = None
-
     # Create concurrent tasks that would previously cause deadlocks
     tasks = []
+    
+    # Create a mock for call_next that returns the context unchanged
+    async def _call_next(ctx):
+        return ctx
+    call_next_mock = AsyncMock(side_effect=_call_next)
+    
+    # Create multiple contexts for concurrent processing
     for _ in range(10):
-        tasks.append(asyncio.create_task(middleware.process_response(context)))
+        # Create a fresh context for each task
+        context = MagicMock(spec=RequestContext)
+        context.start_time = time.monotonic() - 0.5
+        context.metrics = MagicMock()
+        context.metrics.total_duration_ms = None
+        context.response = MagicMock()
+        context.response.status_code = 200
+        context.error = None
+        
+        # Create a task for processing the context
+        tasks.append(asyncio.create_task(middleware(context, call_next_mock)))
 
     # Use a timeout to detect potential deadlocks
     done, pending = await asyncio.wait(tasks, timeout=1.0)
@@ -150,10 +175,16 @@ async def test_metrics_enabled_disabled_toggle(
     metrics_config.enabled = True
     middleware = MetricsMiddleware(config=metrics_config, metrics_collector=collector)
 
+    # Create a mock for call_next that returns the context with response
+    async def _call_next(ctx):
+        # In a real middleware chain, the next middleware would run here
+        # For testing, we'll ensure the response is set
+        ctx.response = mock_response
+        return ctx
+    call_next_mock = AsyncMock(side_effect=_call_next)
+
     # Process first request (enabled)
-    real_context.response = mock_response
-    await middleware.process_request(real_context)
-    await middleware.process_response(real_context)
+    await middleware(real_context, call_next_mock)
 
     # Verify metrics were recorded
     summary1 = await collector.get_summary()
@@ -161,8 +192,7 @@ async def test_metrics_enabled_disabled_toggle(
 
     # Disable metrics and process second request
     middleware.enabled = False
-    await middleware.process_request(real_context)
-    await middleware.process_response(real_context)
+    await middleware(real_context, call_next_mock)
 
     # Verify no additional metrics were recorded
     summary2 = await collector.get_summary()
@@ -170,8 +200,7 @@ async def test_metrics_enabled_disabled_toggle(
 
     # Re-enable metrics and process third request
     middleware.enabled = True
-    await middleware.process_request(real_context)
-    await middleware.process_response(real_context)
+    await middleware(real_context, call_next_mock)
 
     # Verify metrics are now being recorded again
     summary3 = await collector.get_summary()
@@ -186,15 +215,19 @@ async def test_metrics_precise_timing(real_context, mock_response):
     config = MetricsConfig(enabled=True)
     middleware = MetricsMiddleware(config=config, metrics_collector=collector)
 
-    # Process the request
-    await middleware.process_request(real_context)
-
-    # Sleep a precise amount of time to simulate processing
-    await asyncio.sleep(0.01)  # 10ms
-
-    # Add response and process it
-    real_context.response = mock_response
-    await middleware.process_response(real_context)
+    # Create a mock for call_next that adds a delay and sets response
+    async def _call_next(ctx):
+        # Sleep a precise amount of time to simulate processing
+        await asyncio.sleep(0.01)  # 10ms
+        
+        # Set the response and return the context
+        ctx.response = mock_response
+        return ctx
+    
+    call_next_mock = AsyncMock(side_effect=_call_next)
+    
+    # Process the request through the middleware
+    await middleware(real_context, call_next_mock)
 
     # Verify timing is accurate
     summary = await collector.get_summary()
@@ -203,6 +236,9 @@ async def test_metrics_precise_timing(real_context, mock_response):
     assert summary["durations"]["min_ms"] >= 10, "Duration should be at least 10ms"
     # But not unreasonably high (gives some buffer for test execution)
     assert summary["durations"]["min_ms"] < 100, "Duration should be less than 100ms"
+    
+    # Verify call_next was called with the context
+    call_next_mock.assert_called_once_with(real_context)
 
 
 @pytest.mark.asyncio
@@ -221,16 +257,20 @@ async def test_metrics_counter_accuracy(metrics_config, real_context):
         real_context.response = None
         real_context.error = None
 
-        # Process request
-        await middleware.process_request(real_context)
+        # Create mock call_next function that sets the response with the current status code
+        async def _call_next(ctx):
+            mock_resp = MagicMock(spec=Response)
+            mock_resp.status_code = status_code
+            ctx.response = mock_resp
+            return ctx
 
-        # Simulate response
-        mock_resp = MagicMock(spec=Response)
-        mock_resp.status_code = status_code
-        real_context.response = mock_resp
+        call_next_mock = AsyncMock(side_effect=_call_next)
 
-        # Process response
-        await middleware.process_response(real_context)
+        # Process request through middleware with call_next
+        await middleware(real_context, call_next_mock)
+
+        # Verify call_next was called
+        call_next_mock.assert_called_once_with(real_context)
 
     # Verify metrics were recorded accurately
     summary = await collector.get_summary()
@@ -255,30 +295,36 @@ async def test_metrics_context_population(metrics_config, real_context):
     collector = MetricsCollector()
     middleware = MetricsMiddleware(config=metrics_config, metrics_collector=collector)
 
-    # Process request (should populate metrics)
-    await middleware.process_request(real_context)
+    # Create a mock call_next function that performs middleware events and sets response
+    async def _call_next(ctx):
+        # At this point, the middleware should have set the metrics collector
+        assert ctx.metrics_collector is collector
+        
+        # Record middleware events to test context synchronization
+        await collector.record_middleware_metric(MetricKeys.RETRY_ATTEMPTS, 2)
+        await collector.record_middleware_metric(MetricKeys.CACHE_HITS)
+        await collector.record_middleware_metric(MetricKeys.CIRCUIT_OPENED)
+        
+        # Add response
+        mock_resp = MagicMock(spec=Response)
+        mock_resp.status_code = 200
+        ctx.response = mock_resp
+        
+        return ctx
+        
+    call_next_mock = AsyncMock(side_effect=_call_next)
 
-    # Now context should have metrics collector
-    assert real_context.metrics_collector is collector
-
-    # Record middleware events to test context synchronization
-    await collector.record_middleware_metric(MetricKeys.RETRY_ATTEMPTS, 2)
-    await collector.record_middleware_metric(MetricKeys.CACHE_HITS)
-    await collector.record_middleware_metric(MetricKeys.CIRCUIT_OPENED)
-
-    # Add response to process
-    mock_resp = MagicMock(spec=Response)
-    mock_resp.status_code = 200
-    real_context.response = mock_resp
-
-    # Process response (should sync metrics to context)
-    await middleware.process_response(real_context)
+    # Process request through middleware
+    result_context = await middleware(real_context, call_next_mock)
 
     # Verify context metrics were populated correctly
-    assert real_context.metrics.retry_attempts == 2
-    assert real_context.metrics.was_cached is True
-    assert real_context.metrics.circuit_breaker_opened is True
-    assert real_context.metrics.total_duration_ms > 0
+    assert result_context.metrics.retry_attempts == 2
+    assert result_context.metrics.was_cached is True
+    assert result_context.metrics.circuit_breaker_opened is True
+    assert result_context.metrics.total_duration_ms > 0
+    
+    # Verify call_next was called
+    call_next_mock.assert_called_once_with(real_context)
 
 
 @pytest.mark.asyncio
@@ -300,18 +346,20 @@ async def test_metrics_middleware_concurrency(metrics_config):
         context.metrics.total_duration_ms = None
         context.error = None  # Add this to avoid AttributeError
 
-        # Process the request stage
-        await middleware.process_request(context)
+        # Create a call_next function that adds a delay and response
+        async def _call_next(ctx):
+            # Add a small random delay to simulate processing
+            await asyncio.sleep(0.001)
+            
+            # Add response with given status code
+            ctx.response = MagicMock(spec=Response)
+            ctx.response.status_code = status_code
+            return ctx
+            
+        call_next = AsyncMock(side_effect=_call_next)
 
-        # Add a small random delay to simulate processing
-        await asyncio.sleep(0.001)
-
-        # Add response with given status code
-        context.response = MagicMock(spec=Response)
-        context.response.status_code = status_code
-
-        # Process the response stage
-        await middleware.process_response(context)
+        # Process through the middleware using the __call__ interface
+        await middleware(context, call_next)
 
         return context
 
@@ -367,31 +415,38 @@ async def test_metrics_middleware_integration(metrics_config, client_config):
         context = RequestContext(request=request, config=client_config)
         context.start_time = time.monotonic()
 
-        # Process the request (start of pipeline)
-        context = await middleware.process_request(context)
+        # Create call_next function that simulates different scenarios
+        async def _call_next(ctx):
+            # Simulate middleware events
+            if with_retry:
+                await collector.record_middleware_metric(MetricKeys.RETRY_ATTEMPTS, 2)
 
-        # Simulate middleware events
-        if with_retry:
-            await collector.record_middleware_metric(MetricKeys.RETRY_ATTEMPTS, 2)
+            if with_cache:
+                await collector.record_middleware_metric(MetricKeys.CACHE_HITS)
 
-        if with_cache:
-            await collector.record_middleware_metric(MetricKeys.CACHE_HITS)
+            # Small delay to simulate processing
+            await asyncio.sleep(0.005)
 
-        # Small delay to simulate processing
-        await asyncio.sleep(0.005)
+            if with_error:
+                # Simulate an error
+                raise ValueError("Test integration error")
+            else:
+                # Simulate successful response
+                ctx.response = Response(
+                    status_code=200 if not with_retry else 429,
+                    content=b"Integration Success",
+                    request=ctx.request,
+                )
+                return ctx
 
-        if with_error:
-            # Simulate an error
-            context.error = ValueError("Test integration error")
-            await middleware.process_exception(context)
-        else:
-            # Simulate successful response
-            context.response = Response(
-                status_code=200 if not with_retry else 429,
-                content=b"Integration Success",
-                request=context.request,
-            )
-            await middleware.process_response(context)
+        call_next = AsyncMock(side_effect=_call_next)
+
+        # Process through middleware with appropriate error handling
+        try:
+            context = await middleware(context, call_next)
+        except Exception as e:
+            # Store the error and ensure it's handled properly
+            context.error = e
 
         return context
 
@@ -410,6 +465,7 @@ async def test_metrics_middleware_integration(metrics_config, client_config):
     assert context1.metrics.retry_attempts == 0
 
     assert context2.metrics.total_duration_ms > 0
+    assert isinstance(context2.error, ValueError)
 
     assert context3.metrics.was_cached is True
 
@@ -447,12 +503,19 @@ async def test_metrics_middleware_error_tracking(metrics_config, real_context):
         real_context.error = None
         real_context.response = None
 
-        # Process request
-        await middleware.process_request(real_context)
+        # Create call_next that raises the specified error
+        async def _call_next_with_error(ctx):
+            raise error
+        
+        call_next = AsyncMock(side_effect=_call_next_with_error)
 
-        # Set error and process exception
-        real_context.error = error
-        await middleware.process_exception(real_context)
+        # Process through middleware with error handling
+        try:
+            await middleware(real_context, call_next)
+        except Exception as e:
+            # The exception should be propagated and caught here
+            assert isinstance(e, type(error))
+            assert str(e) == str(error)
 
     # Verify error metrics
     summary = await collector.get_summary()
@@ -467,3 +530,36 @@ async def test_metrics_middleware_error_tracking(metrics_config, real_context):
 
     # Check timing
     assert len(summary["durations"]) > 0
+
+
+@pytest.mark.asyncio
+async def test_middleware_call(metrics_middleware, real_context, metrics_collector, call_next_mock):
+    """Test metrics middleware using the new __call__ interface."""
+    # Arrange
+    # Ensure the context doesn't have the collector set initially
+    assert real_context.metrics_collector is None
+    
+    # Act
+    result = await metrics_middleware(real_context, call_next_mock)
+    
+    # Assert
+    assert result.metrics_collector is metrics_collector
+    # Verify call_next was called
+    call_next_mock.assert_called_once_with(real_context)
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_methods(metrics_middleware):
+    """Test initialize and shutdown lifecycle methods."""
+    config = {"key": "value"}  # Some arbitrary config
+    
+    # Test initialize
+    await metrics_middleware.initialize(config)
+    # No specific assertions needed as these are no-op methods
+    
+    # Test shutdown
+    await metrics_middleware.shutdown()
+    # No specific assertions needed as these are no-op methods
+    
+    # Test protocol compliance
+    assert isinstance(metrics_middleware, LifecycleMiddleware)

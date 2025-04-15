@@ -78,13 +78,11 @@ from .errors import (
 
 # Middleware
 from .middleware import (
+    RequestContext,
+    CallableMiddleware,
+    LifecycleMiddleware,
     Middleware,
-    DEFAULT_MIDDLEWARE_CHAIN,
-    CacheMiddleware,
-    MetricsMiddleware,
-    CircuitBreakerMiddleware,
-    RateLimitMiddleware,
-    RetryMiddleware,
+    MiddlewareChain,
 )
 
 # Circuit breaker

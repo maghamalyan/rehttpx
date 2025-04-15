@@ -1,5 +1,5 @@
 """
-Retry middleware for handling transient failures.
+Retry middleware using the LifecycleMiddleware protocol.
 
 This module provides a middleware component that automatically retries
 failed HTTP requests based on configurable policies. It's designed to
@@ -25,20 +25,25 @@ import email.utils
 import logging
 import random
 import time
-from typing import Optional
+from typing import Any, Awaitable, Callable, Dict, Optional
 
-from .. import logging as http_logging
-from .context import RequestContext
+from ..middleware.interface import LifecycleMiddleware
+from ..middleware.context import RequestContext
 from ..config import RetryConfig
 from ..errors import HTTPError, RetryLimitExceeded
 from ..metrics import MetricKeys
-from .base import Middleware
+from .. import logging as http_logging
 
 logger = logging.getLogger("rehttpx")
 
 
-class RetryMiddleware(Middleware):
-    """Middleware for retrying failed requests."""
+class RetryMiddleware(LifecycleMiddleware):
+    """Callable middleware for retrying failed requests.
+    
+    This middleware implements the LifecycleMiddleware protocol to provide
+    automatic retry functionality for failed HTTP requests. It uses configurable
+    policies to determine when to retry and how long to wait between attempts.
+    """
 
     def __init__(
         self,
@@ -62,92 +67,128 @@ class RetryMiddleware(Middleware):
         self.respect_retry_after = config.respect_retry_after_header
         logger.debug(f"RetryMiddleware initialized with config: {config}")
 
-    async def process_exception(self, context: RequestContext) -> RequestContext:
-        """Process exceptions by retrying if applicable."""
+    async def initialize(self, config: Dict[str, Any]) -> None:
+        """Initialize the middleware with configuration settings.
+        
+        This method performs any necessary setup for the retry middleware.
+        
+        Args:
+            config: Dictionary containing configuration settings
+        """
+        # No initialization needed for retry middleware
+        pass
 
-        request_id = context.request_id
-        error = context.error
-        logger.error(
-            f"[{request_id}] Error processing request: {error}", exc_info=error
-        )
+    async def __call__(
+        self,
+        context: RequestContext,
+        call_next: Callable[[RequestContext], Awaitable[RequestContext]]
+    ) -> RequestContext:
+        """Process the request through this middleware.
 
-        # Check if exception is retryable BEFORE incrementing count
-        if not self._is_retryable(context):
-            logger.debug(f"[{request_id}] Exception not retryable, returning context.")
-            return context
+        Args:
+            context: The current request context
+            call_next: Function to call the next middleware in the chain
 
-        # Get the current retry count from context
-        retry_count = context.metrics.retry_attempts
+        Returns:
+            The processed request context
+        """
+        # Track retry count in context
+        retry_count = 0
+        
+        while True:
+            try:
+                # Call the next middleware in the chain
+                return await call_next(context)
+                
+            except Exception as e:
+                # Store the error in the context
+                context.error = e
+                
+                # Process the exception - decide whether to retry
+                request_id = context.request_id
+                error = context.error
+                logger.error(
+                    f"[{request_id}] Error processing request: {error}", exc_info=error
+                )
+                
+                # Check if exception is retryable BEFORE incrementing count
+                if not self._is_retryable(context):
+                    logger.debug(f"[{request_id}] Exception not retryable, raising.")
+                    raise
+                
+                # Increment retry count
+                retry_count += 1
+                context.metrics.retry_attempts = retry_count
 
-        # Increment retry count
-        retry_count += 1
+                # Record retry in metrics collector
+                if context.metrics_collector:
+                    await context.metrics_collector.record_middleware_metric(
+                        MetricKeys.RETRY_ATTEMPTS
+                    )
 
-        # Record retry in metrics collector
-        if context.metrics_collector:
-            await context.metrics_collector.record_middleware_metric(
-                MetricKeys.RETRY_ATTEMPTS
-            )
+                logger.info(f"[{request_id}] Retry attempt {retry_count}/{self.max_retries}")
 
-        logger.info(f"[{request_id}] Retry attempt {retry_count}/{self.max_retries}")
+                # Check if we've reached max retries
+                if retry_count > self.max_retries:
+                    logger.warning(f"[{request_id}] Max retries reached ({self.max_retries})")
+                    message = f"Max retries ({self.max_retries}) exceeded for request: {context.request.method} {context.request.url_str}"
 
-        # Check if we've reached max retries
-        # Check MUST be > because the count is incremented *before* the check.
-        # If count is 3 (max_retries), it becomes 4, then 4 > 3 triggers the exception.
-        if retry_count > self.max_retries:
-            logger.warning(f"[{request_id}] Max retries reached ({self.max_retries})")
-            message = f"Max retries ({self.max_retries}) exceeded for request: {context.request.method} {context.request.url_str}"
+                    # Create RetryLimitExceeded with original error properly set
+                    raise RetryLimitExceeded(
+                        message=message, request=context.request, original_error=error
+                    )
 
-            # Create RetryLimitExceeded with original error properly set
-            # We don't need 'from error' anymore since we set __cause__ directly in the constructor
-            raise RetryLimitExceeded(
-                message=message, request=context.request, original_error=error
-            )
+                # Calculate backoff time
+                retry_after = self._get_retry_after(context)
+                backoff = self._calculate_backoff(retry_count, retry_after)
 
-        # Calculate backoff time
-        retry_after = self._get_retry_after(context)
-        backoff = self._calculate_backoff(retry_count, retry_after)
+                # Determine if we're using server-specified retry time
+                retry_source = (
+                    "server (Retry-After)" if retry_after is not None else "calculated"
+                )
 
-        # Determine if we're using server-specified retry time
-        retry_source = (
-            "server (Retry-After)" if retry_after is not None else "calculated"
-        )
+                # Adjust timeout for this retry attempt if configured
+                self._adjust_timeout_for_retry(context, retry_count)
 
-        # Adjust timeout for this retry attempt if configured
-        self._adjust_timeout_for_retry(context, retry_count)
+                # Log retry attempt
+                http_logging.log_middleware_event(
+                    context.request_id,
+                    "RetryMiddleware",
+                    "retry",
+                    {
+                        "attempt": retry_count,
+                        "max_retries": self.max_retries,
+                        "url": context.request.url,
+                        "backoff": backoff,
+                        "backoff_source": retry_source,
+                        "status": (
+                            context.error.status_code
+                            if context.error and hasattr(context.error, "status_code")
+                            else None
+                        ),
+                    },
+                )
 
-        # Log retry attempt
-        http_logging.log_middleware_event(
-            context.request_id,
-            "RetryMiddleware",
-            "retry",
-            {
-                "attempt": retry_count,
-                "max_retries": self.max_retries,
-                "url": context.request.url,
-                "backoff": backoff,
-                "backoff_source": retry_source,
-                "status": (
-                    context.error.status_code
-                    if context.error and hasattr(context.error, "status_code")
-                    else None
-                ),
-            },
-        )
+                logger.info(
+                    f"[{request_id}] Retry {retry_count}/{self.max_retries} for {context.request.method} {context.request.url_str} "
+                    f"with {backoff:.2f}s delay (using {retry_source} backoff)"
+                )
 
-        logger.info(
-            f"[{request_id}] Retry {retry_count}/{self.max_retries} for {context.request.method} {context.request.url_str} "
-            f"with {backoff:.2f}s delay (using {retry_source} backoff)"
-        )
+                # Wait for backoff period
+                await asyncio.sleep(backoff)
 
-        # Wait for backoff period
-        await asyncio.sleep(backoff)
+                # Clear error to retry the request
+                context.error = None
+                context.response = None
+                logger.debug(f"[{request_id}] Clearing error/response for retry.")
 
-        # Clear error to retry the request
-        context.error = None
-        context.response = None
-        logger.debug(f"[{request_id}] Clearing error/response for retry.")  # DEBUG
-
-        return context
+    async def shutdown(self) -> None:
+        """Clean up resources used by the middleware.
+        
+        This method handles any necessary cleanup when the middleware is being removed.
+        """
+        # No cleanup needed for retry middleware
+        pass
 
     def _adjust_timeout_for_retry(
         self, context: RequestContext, retry_count: int
@@ -358,4 +399,4 @@ class RetryMiddleware(Middleware):
         # Add jitter: random value between 0 and backoff * jitter_ratio
         jitter = random.uniform(0, backoff * self.jitter_ratio)
 
-        return float(backoff + jitter)
+        return min(float(backoff + jitter), self.max_backoff)

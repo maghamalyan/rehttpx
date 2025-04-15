@@ -25,6 +25,8 @@ from pydantic import BaseModel, HttpUrl
 from urllib.parse import urljoin
 from .. import logging as http_logging
 from ..middleware.context import RequestContext
+from ..middleware.chain import MiddlewareChain
+from ..middleware.interface import Middleware, LifecycleMiddleware
 from ..cache import CacheBackend
 from ..config import ClientConfig, MemoryCacheOptions, RedisCacheOptions, TimeoutConfig
 from ..errors import (
@@ -37,14 +39,11 @@ from ..errors import (
     SimpleResponse,
 )
 from ..metrics import MetricsCollector, MetricsExporter
-from ..middleware import (
-    CacheMiddleware,
-    MetricsMiddleware,
-    CircuitBreakerMiddleware,
-    RateLimitMiddleware,
-    RetryMiddleware,
-)
-from ..middleware.base import Middleware
+from ..cache.middleware import CacheMiddleware
+from ..metrics.middleware import MetricsMiddleware
+from ..circuit_breaker.middleware import CircuitBreakerMiddleware
+from ..rate_limit.middleware import RateLimitMiddleware
+from ..retry.middleware import RetryMiddleware
 from .reuest import Request
 from .response import Response
 from .result import Result
@@ -109,7 +108,7 @@ class Client:
 
     # Private implementation details
     _http_client: httpx.AsyncClient  # Underlying httpx client
-    _middleware_chain: List[Middleware]  # Ordered list of middleware components
+    _middleware_chain: MiddlewareChain  # Ordered chain of middleware components
     _is_closed: bool  # Track client closure state
     _client_id: str  # Unique client identifier
 
@@ -173,7 +172,7 @@ class Client:
 
     def _build_middleware_chain(
         self, override_middlewares: Optional[List[Middleware]]
-    ) -> List[Middleware]:
+    ) -> MiddlewareChain:
         """
         Build the middleware chain based on configuration.
 
@@ -181,17 +180,18 @@ class Client:
             override_middlewares: Optional custom middleware list to use instead of config-based.
 
         Returns:
-            List of configured middleware components.
+            Configured MiddlewareChain with appropriate middleware components.
         """
         if override_middlewares is not None:
             logger.info(
                 f"Using {len(override_middlewares)} custom middleware components"
             )
-            return override_middlewares
+            return MiddlewareChain(override_middlewares)
 
         # Create middleware chain using factory pattern
         middleware_factory = self._get_middleware_factory()
-        middleware_chain = middleware_factory.create_middleware_chain()
+        middleware_list = middleware_factory.create_middleware_chain()
+        middleware_chain = MiddlewareChain(middleware_list)
 
         logger.info(
             f"Initialized middleware chain with {len(middleware_chain)} components"
@@ -225,14 +225,14 @@ class Client:
         if cache_backend_type == "memory" and isinstance(
             self.config.cache.backend, MemoryCacheOptions
         ):
-            from .cache.memory import MemoryCacheBackend
+            from ..cache.memory import MemoryCacheBackend
 
             return MemoryCacheBackend(self.config.cache.backend)
 
         elif cache_backend_type == "redis" and isinstance(
             self.config.cache.backend, RedisCacheOptions
         ):
-            from .cache.redis_cache import RedisCacheBackend
+            from ..cache.redis_cache import RedisCacheBackend
 
             redis_config = self.config.cache.backend
             if not redis_config:
@@ -571,46 +571,6 @@ class Client:
             HTTPError: If an unhandled error occurs and raise_for_status is True.
             ValidationError: If response model validation fails and raise_for_status is True.
             RequestTimeoutError: If the request times out based on specified timeout settings.
-
-        Examples:
-            Basic GET request:
-            ```python
-            result = await client.request("GET", "https://api.example.com/users")
-            if result.error:
-                print(f"Error: {result.error}")
-            else:
-                print(f"Status code: {result.response.status_code}")
-                print(f"Response body: {result.response.text}")
-            ```
-
-            POST request with JSON data and response parsing:
-            ```python
-            class UserResponse(BaseModel):
-                id: int
-                name: str
-                email: str
-
-            result = await client.request(
-                "POST",
-                "/users",
-                json={"name": "John Doe", "email": "john@example.com"},
-                response_model=UserResponse
-            )
-
-            if not result.error:
-                user = result.data  # Parsed UserResponse instance
-                print(f"Created user with ID: {user.id}")
-            ```
-
-            Custom timeout and error handling:
-            ```python
-            result = await client.request(
-                "GET",
-                "/slow-endpoint",
-                timeout=30.0,  # 30 second timeout
-                raise_for_status=False  # Don't raise exceptions for HTTP errors
-            )
-            ```
         """
         # Setup the request context and handle the timeout
         if timeout is not None:
@@ -632,17 +592,11 @@ class Client:
         Execute the complete request pipeline, from middleware processing to response parsing.
 
         This method handles:
-        1. Processing the request through middleware
-        2. Making the actual HTTP request
-        3. Processing any response through middleware
-        4. Creating the result object
-        5. Handling errors according to configuration
-        6. Parsing responses into models if requested
-        7. Recording metrics
-
-        The pipeline may be short-circuited at various points:
-        - If a request middleware provides a response
-        - If an error occurs during middleware or HTTP request processing
+        1. Processing the request through middleware chain
+        2. Making the actual HTTP request if no middleware short-circuits
+        3. Handling errors according to configuration
+        4. Parsing responses into models if requested
+        5. Recording metrics
 
         Args:
             context: The prepared request context
@@ -673,35 +627,25 @@ class Client:
                     f"[{context.request_id}] Request {body_type}: {body_preview}"
                 )
 
-        # Process request through middleware chain
-        logger.debug(
-            f"[{context.request_id}] Processing request through middleware chain ({len(self._middleware_chain)} middlewares)"
-        )
+        # Create a final handler function that will make the actual HTTP request
+        async def make_http_request(ctx: RequestContext) -> RequestContext:
+            await self._make_http_request(ctx, kwargs)
+            return ctx
+
+        # Process the middleware chain
         pipeline_start_time = time.monotonic()
-        await self._process_request_middleware(context)
-
-        # Log middleware short-circuit or continue with HTTP request
-        if context.response is not None:
-            logger.debug(
-                f"[{context.request_id}] Request short-circuited by middleware (response provided)"
-            )
-        elif context.error is not None:
-            logger.debug(
-                f"[{context.request_id}] Request halted by middleware (error set)"
-            )
-        else:
-            # Make HTTP request if not short-circuited by middleware
-            logger.debug(
-                f"[{context.request_id}] No short-circuit, proceeding with HTTP request"
-            )
-            await self._make_http_request(context, kwargs)
-
-        # Process response through middleware chain if we have a response
-        if context.response is not None:
-            logger.debug(
-                f"[{context.request_id}] Processing response ({context.response.status_code}) through middleware chain"
-            )
-            await self._run_response_middleware(context)
+        try:
+            context = await self._middleware_chain.invoke(context)
+            
+            # If no response in context after middleware, make the HTTP request
+            if context.response is None and context.error is None:
+                await make_http_request(context)
+        except Exception as e:
+            # If an error wasn't already set in the context, set it now
+            if context.error is None:
+                context.error = e
+                
+            # Not re-raising here as we'll handle the error in the result creation
 
         # Create the result object
         result = self._create_result(context)
@@ -774,7 +718,7 @@ class Client:
 
         # Log headers with sensitive data masked
         if logger.isEnabledFor(logging.DEBUG) and kwargs.get("headers"):
-            from .logging import _mask_sensitive_values, DEFAULT_SENSITIVE_HEADERS
+            from ..logging import _mask_sensitive_values, DEFAULT_SENSITIVE_HEADERS
 
             masked_headers = _mask_sensitive_values(
                 kwargs.get("headers", {}), DEFAULT_SENSITIVE_HEADERS
@@ -827,139 +771,6 @@ class Client:
 
         # It's already an absolute URL
         return str(url)
-
-    async def _process_request_middleware(self, context: RequestContext) -> None:
-        """
-        Process the request through the middleware chain.
-
-        Args:
-            context: The request context to process.
-        """
-        middleware_count = len(self._middleware_chain)
-        logger.debug(
-            f"[{context.request_id}] Beginning request middleware processing chain ({middleware_count} middlewares)"
-        )
-
-        for i, middleware in enumerate(self._middleware_chain, 1):
-            middleware_name = middleware.__class__.__name__
-            try:
-                logger.debug(
-                    f"[{context.request_id}] Processing request in middleware [{i}/{middleware_count}]: {middleware_name}"
-                )
-                middleware_start = time.monotonic()
-
-                context = await middleware.process_request(context)
-
-                # Log middleware processing time
-                middleware_duration = (time.monotonic() - middleware_start) * 1000
-                logger.debug(
-                    f"[{context.request_id}] Completed {middleware_name} request processing in {middleware_duration:.2f}ms"
-                )
-
-                # Check if middleware short-circuited the request
-                if context.response is not None:
-                    logger.debug(
-                        f"[{context.request_id}] Middleware {middleware_name} short-circuited the request "
-                        f"with status {context.response.status_code}"
-                    )
-                    http_logging.log_middleware_event(
-                        context.request_id,
-                        middleware_name,
-                        "short_circuit",
-                        {"url": context.request.url},
-                    )
-                    break
-                elif context.error is not None:
-                    logger.debug(
-                        f"[{context.request_id}] Middleware {middleware_name} set error: {type(context.error).__name__}"
-                    )
-                    break
-
-            except Exception as e:
-                logger.debug(
-                    f"[{context.request_id}] Exception in middleware {middleware_name}: {type(e).__name__}: {str(e)}"
-                )
-                await self._handle_middleware_exception(context, middleware, e)
-                break
-
-        logger.debug(
-            f"[{context.request_id}] Request middleware chain processing completed"
-        )
-
-    async def _handle_middleware_exception(
-        self, context: RequestContext, middleware: Middleware, exception: Exception
-    ) -> None:
-        """
-        Handle exceptions raised during middleware processing.
-
-        This method processes exceptions raised by middleware components, wrapping
-        them in appropriate HTTPError types if needed, adding context information,
-        and then passing them through the exception middleware chain for possible
-        recovery or additional processing.
-
-        Args:
-            context: The request context.
-            middleware: The middleware that raised the exception.
-            exception: The exception that was raised.
-        """
-        middleware_name = middleware.__class__.__name__
-
-        # Check if the exception is already an HTTPError
-        if isinstance(exception, HTTPError):
-            # Already an HTTPError - use it directly
-            context.error = exception
-
-            # Add additional details about the middleware
-            if "middleware" not in exception.details:
-                exception.details["middleware"] = middleware_name
-
-            # Log with details from the HTTPError
-            http_logging.log_middleware_event(
-                context.request_id,
-                middleware_name,
-                "error",
-                {
-                    "error_type": type(exception).__name__,
-                    "message": str(exception),
-                    "status_code": getattr(exception, "status_code", None),
-                    "details": exception.details,
-                },
-            )
-        else:
-            # Convert generic exception to HTTPError for consistent error handling
-            simple_request = SimpleRequest(
-                method=context.request.method, url=context.request.url
-            )
-
-            # Create an appropriate HTTPError with the original exception as the cause
-            context.error = HTTPError(
-                message=f"Error in {middleware_name} middleware: {str(exception)}",
-                request=simple_request,
-                original_error=exception,
-                details={
-                    "middleware": middleware_name,
-                    "error_type": type(exception).__name__,
-                    "stage": "request_processing",
-                },
-            )
-
-            # Log the wrapped exception
-            http_logging.log_middleware_event(
-                context.request_id,
-                middleware_name,
-                "error",
-                {
-                    "error_type": type(exception).__name__,
-                    "message": str(exception),
-                    "wrapped_as": "HTTPError",
-                },
-            )
-
-        # Run exception middleware to potentially handle the error
-        logger.debug(
-            f"[{context.request_id}] Running exception middleware chain for error: {type(context.error).__name__}"
-        )
-        await self._run_exception_middleware(context)
 
     async def _make_http_request(
         self, context: RequestContext, kwargs: Dict[str, Any]
@@ -1203,303 +1014,6 @@ class Client:
                 )
             )
         return history
-
-    async def _run_response_middleware(self, context: RequestContext) -> None:
-        """
-        Run response middleware chain in reverse order.
-
-        This method processes the HTTP response through the middleware chain in
-        reverse order (from last to first middleware), allowing each component
-        to modify or react to the response before it's returned to the caller.
-
-        If any middleware raises an exception, it's properly wrapped as an HTTPError
-        with contextual information and propagated through the exception middleware
-        chain for potential recovery.
-
-        Args:
-            context: The request context.
-        """
-        # Get status code and response size for logging
-        status_code = context.response.status_code if context.response else "N/A"
-        response_size = (
-            len(context.response.content)
-            if context.response and context.response.content
-            else 0
-        )
-
-        middleware_count = len(self._middleware_chain)
-        logger.debug(
-            f"[{context.request_id}] Beginning response middleware processing chain in reverse order "
-            f"({middleware_count} middlewares) - Status: {status_code}, Size: {response_size} bytes"
-        )
-
-        for i, middleware in enumerate(reversed(self._middleware_chain), 1):
-            middleware_name = middleware.__class__.__name__
-            try:
-                # Log middleware response processing start with detailed information
-                logger.debug(
-                    f"[{context.request_id}] Processing response in middleware [{i}/{middleware_count}]: "
-                    f"{middleware_name} - Status: {status_code}"
-                )
-
-                # Time the middleware execution
-                middleware_start = time.monotonic()
-
-                # Process response through this middleware
-                context = await middleware.process_response(context)
-
-                # Log middleware processing time
-                middleware_duration = (time.monotonic() - middleware_start) * 1000
-                logger.debug(
-                    f"[{context.request_id}] Completed {middleware_name} response processing in {middleware_duration:.2f}ms"
-                )
-
-                # Check if response was modified
-                new_status = context.response.status_code if context.response else "N/A"
-                if new_status != status_code:
-                    logger.debug(
-                        f"[{context.request_id}] Middleware {middleware_name} changed response status: "
-                        f"{status_code} → {new_status}"
-                    )
-                    status_code = new_status
-
-                # Break if response has been replaced with an error
-                if context.error is not None:
-                    logger.debug(
-                        f"[{context.request_id}] {middleware_name} set error, breaking response chain: "
-                        f"{type(context.error).__name__}"
-                    )
-                    await self._run_exception_middleware(context)
-                    break
-
-            except Exception as e:
-                # Log the exception with detailed information
-                logger.debug(
-                    f"[{context.request_id}] Exception in {middleware_name} response processing: "
-                    f"{type(e).__name__}: {str(e)}"
-                )
-
-                # Handle exception from response middleware
-                if isinstance(e, HTTPError):
-                    # Already an HTTPError - use it directly
-                    context.error = e
-
-                    # Add middleware details if not present
-                    if "middleware" not in e.details:
-                        e.details["middleware"] = middleware_name
-                    if "stage" not in e.details:
-                        e.details["stage"] = "response_processing"
-                else:
-                    # Convert to HTTPError for consistent error handling
-                    simple_request = SimpleRequest(
-                        method=context.request.method, url=context.request.url
-                    )
-
-                    # Create response object if we have one to reference in the error
-                    simple_response = None
-                    if context.response:
-                        simple_response = SimpleResponse(
-                            status_code=context.response.status_code,
-                            content=context.response.content,
-                        )
-
-                    # Create an HTTPError with detailed context
-                    context.error = HTTPError(
-                        message=f"Error in {middleware_name} response processing: {str(e)}",
-                        request=simple_request,
-                        response=simple_response,
-                        original_error=e,
-                        details={
-                            "middleware": middleware_name,
-                            "error_type": type(e).__name__,
-                            "stage": "response_processing",
-                        },
-                    )
-
-                # Log the error
-                http_logging.log_middleware_event(
-                    context.request_id,
-                    middleware_name,
-                    "error",
-                    {
-                        "phase": "response_processing",
-                        "error_type": type(e).__name__,
-                        "message": str(e),
-                        "status_code": context.response.status_code
-                        if context.response
-                        else None,
-                    },
-                )
-
-                # Run exception middleware to potentially recover from the error
-                logger.debug(
-                    f"[{context.request_id}] Running exception middleware for response processing error: "
-                    f"{type(context.error).__name__}"
-                )
-                await self._run_exception_middleware(context)
-                break
-
-        logger.debug(
-            f"[{context.request_id}] Response middleware chain processing completed - "
-            f"Final status: {context.response.status_code if context.response else 'No response'}"
-        )
-
-    async def _run_exception_middleware(self, context: RequestContext) -> None:
-        """
-        Run exception middleware chain in reverse order.
-
-        This method runs the exception processing chain through middleware in reverse
-        order, allowing middleware components to handle or transform errors. If a
-        middleware successfully handles an error (by clearing context.error), the
-        chain is broken at that point. If a middleware itself raises an exception
-        while handling an error, this is captured and logged but will not trigger
-        further exception processing to avoid infinite recursion.
-
-        Args:
-            context: The request context.
-        """
-        if context.error is None:
-            logger.debug(
-                f"[{context.request_id}] No error present, skipping exception middleware"
-            )
-            return
-
-        original_error_type = type(context.error).__name__
-        original_error_msg = str(context.error)
-        logger.debug(
-            f"[{context.request_id}] Processing error through exception middleware chain: "
-            f"{original_error_type}: {original_error_msg[:100]}{'...' if len(original_error_msg) > 100 else ''}"
-        )
-
-        # Count middlewares for logging and tracking
-        middleware_count = len(self._middleware_chain)
-
-        # Track error transformations for logging
-        error_transformations = []
-
-        for i, middleware in enumerate(reversed(self._middleware_chain), 1):
-            middleware_name = middleware.__class__.__name__
-
-            try:
-                logger.debug(
-                    f"[{context.request_id}] Processing exception in middleware [{i}/{middleware_count}]: "
-                    f"{middleware_name}"
-                )
-                middleware_start = time.monotonic()
-
-                # Get error details before processing for comparison
-                before_error_type = (
-                    type(context.error).__name__ if context.error else None
-                )
-
-                # Try to handle the exception with this middleware
-                context = await middleware.process_exception(context)
-
-                # Log middleware processing time
-                middleware_duration = (time.monotonic() - middleware_start) * 1000
-                logger.debug(
-                    f"[{context.request_id}] Completed {middleware_name} exception processing in {middleware_duration:.2f}ms"
-                )
-
-                # Check if middleware successfully handled the exception
-                if context.error is None:
-                    logger.debug(
-                        f"[{context.request_id}] {middleware_name} successfully handled the {original_error_type} exception"
-                    )
-
-                    # Log recovery event
-                    http_logging.log_middleware_event(
-                        context.request_id,
-                        middleware_name,
-                        "recovery",
-                        {"original_error_type": original_error_type},
-                    )
-                    break
-
-                # Check if the error was transformed to a different type
-                current_error_type = type(context.error).__name__
-                if current_error_type != before_error_type:
-                    error_transformation = f"{before_error_type} → {current_error_type}"
-                    error_transformations.append(error_transformation)
-
-                    logger.debug(
-                        f"[{context.request_id}] {middleware_name} transformed error: {error_transformation}"
-                    )
-
-            except Exception as e:
-                # A new exception occurred during exception handling
-                # This is a serious issue that indicates a bug in the middleware
-                exception_msg = f"{type(e).__name__}: {str(e)}"
-                logger.error(
-                    f"[{context.request_id}] Serious error in {middleware_name} exception handler: {exception_msg}",
-                    exc_info=True,
-                )
-
-                # Create a new HTTPError that wraps both exceptions
-                prev_error = context.error
-
-                # Replace the error with the exception handler error
-                # But preserve information about the original error
-                if isinstance(e, HTTPError):
-                    # Use the HTTPError directly, but ensure it references the original
-                    context.error = e
-                    if not e.original_error and prev_error:
-                        e.details["previous_error"] = (
-                            f"{type(prev_error).__name__}: {str(prev_error)}"
-                        )
-                else:
-                    # We got a generic exception - create an HTTPError wrapper
-                    simple_request = SimpleRequest(
-                        method=context.request.method, url=context.request.url
-                    )
-
-                    # Build detailed error state to help debug middleware issues
-                    context.error = HTTPError(
-                        message=f"Error in {middleware_name} exception handler: {str(e)}",
-                        request=simple_request,
-                        original_error=e,
-                        details={
-                            "middleware": middleware_name,
-                            "error_type": type(e).__name__,
-                            "previous_error": f"{type(prev_error).__name__}: {str(prev_error)}",
-                            "stage": "exception_handling",
-                            "critical": True,
-                        },
-                    )
-
-                # Log the exception in exception handler
-                http_logging.log_middleware_event(
-                    context.request_id,
-                    middleware_name,
-                    "error",
-                    {
-                        "phase": "exception_handling",
-                        "error_type": type(e).__name__,
-                        "message": str(e),
-                        "previous_error": f"{type(prev_error).__name__}: {str(prev_error)}",
-                        "critical": True,
-                    },
-                )
-
-                # We don't attempt further exception processing to avoid infinite recursion
-                break
-
-        # Log error transformation chain if any occurred
-        if error_transformations:
-            logger.debug(
-                f"[{context.request_id}] Error transformation chain: {' → '.join(error_transformations)}"
-            )
-
-        # Log final error state
-        if context.error is None:
-            logger.debug(
-                f"[{context.request_id}] Exception processing complete - Error recovered"
-            )
-        else:
-            final_error_type = type(context.error).__name__
-            logger.debug(
-                f"[{context.request_id}] Exception processing complete - Final error: {final_error_type}"
-            )
 
     def _parse_response_model(
         self, result: Result, response_model: Type[BaseModel], context: RequestContext
@@ -1805,44 +1319,6 @@ class Client:
                 - data: The parsed response data (if response_model was provided)
                 - error: Any error that occurred
                 - metrics: Performance metrics for the request
-
-        Examples:
-            Basic GET request:
-            ```python
-            # Get a list of users
-            result = await client.get("/users")
-            if result.response:
-                print(f"Status: {result.response.status_code}")
-                users = result.response.json()
-                print(f"Retrieved {len(users)} users")
-            ```
-
-            GET with query parameters:
-            ```python
-            # Search for users with query parameters
-            result = await client.get(
-                "/users/search",
-                params={"name": "John", "status": "active"}
-            )
-            ```
-
-            GET with response model parsing:
-            ```python
-            from pydantic import BaseModel
-
-            class User(BaseModel):
-                id: int
-                name: str
-                email: str
-
-            # Get a user by ID and parse into a User model
-            user_id = 123
-            result = await client.get(f"/users/{user_id}", response_model=User)
-
-            if not result.error:
-                user = result.data  # Typed as User
-                print(f"Retrieved user: {user.name} ({user.email})")
-            ```
         """
         return await self.request(
             "GET", url, response_model=response_model, timeout=timeout, **kwargs
@@ -1914,62 +1390,6 @@ class Client:
 
         Returns:
             Result object containing the response, parsed data, error, and metrics.
-
-        Examples:
-            POST with JSON data:
-            ```python
-            # Create a new user
-            result = await client.post(
-                "/users",
-                json={
-                    "name": "Jane Smith",
-                    "email": "jane@example.com",
-                    "age": 28
-                }
-            )
-
-            if result.response and result.response.is_success:
-                user_id = result.response.json().get("id")
-                print(f"Created user with ID: {user_id}")
-            ```
-
-            POST with a Pydantic model:
-            ```python
-            from pydantic import BaseModel
-
-            class UserCreate(BaseModel):
-                name: str
-                email: str
-                age: int
-
-            new_user = UserCreate(
-                name="John Doe",
-                email="john@example.com",
-                age=35
-            )
-
-            result = await client.post("/users", json=new_user)
-            ```
-
-            POST with form data:
-            ```python
-            # Submit form data
-            result = await client.post(
-                "/contact",
-                data={
-                    "name": "John Doe",
-                    "message": "Hello, world!"
-                }
-            )
-            ```
-
-            POST with file upload:
-            ```python
-            # Upload a file
-            with open("document.pdf", "rb") as f:
-                files = {"file": ("document.pdf", f, "application/pdf")}
-                result = await client.post("/upload", files=files)
-            ```
         """
         return await self._serialize_model_data(
             "POST",
@@ -2008,64 +1428,6 @@ class Client:
 
         Returns:
             Result object containing the response, parsed data, error, and metrics.
-
-        Examples:
-            PUT to update a resource completely:
-            ```python
-            # Update a user (replace all fields)
-            user_id = 123
-            result = await client.put(
-                f"/users/{user_id}",
-                json={
-                    "id": user_id,
-                    "name": "Jane Smith",
-                    "email": "jane.updated@example.com",
-                    "age": 29,
-                    "role": "admin"
-                }
-            )
-            ```
-
-            PUT with a Pydantic model:
-            ```python
-            from pydantic import BaseModel
-
-            class UserUpdate(BaseModel):
-                id: int
-                name: str
-                email: str
-                age: int
-                role: str
-
-            updated_user = UserUpdate(
-                id=123,
-                name="John Doe",
-                email="john.updated@example.com",
-                age=36,
-                role="editor"
-            )
-
-            result = await client.put(f"/users/{updated_user.id}", json=updated_user)
-            ```
-
-            PUT with response model parsing:
-            ```python
-            class User(BaseModel):
-                id: int
-                name: str
-                email: str
-                updated_at: datetime
-
-            # Update a field and get the updated resource
-            result = await client.put(
-                "/users/123",
-                json={"name": "Updated Name", "email": "new.email@example.com"},
-                response_model=User
-            )
-
-            if result.data:
-                print(f"User updated at: {result.data.updated_at}")
-            ```
         """
         return await self._serialize_model_data(
             "PUT",
@@ -2104,64 +1466,6 @@ class Client:
 
         Returns:
             Result object containing the response, parsed data, error, and metrics.
-
-        Examples:
-            PATCH to update specific fields:
-            ```python
-            # Update only a user's email
-            user_id = 123
-            result = await client.patch(
-                f"/users/{user_id}",
-                json={"email": "new.email@example.com"}
-            )
-            ```
-
-            PATCH with a Pydantic model (partial):
-            ```python
-            from pydantic import BaseModel
-
-            class UserPartialUpdate(BaseModel):
-                name: Optional[str] = None
-                email: Optional[str] = None
-
-            update_data = UserPartialUpdate(email="updated.email@example.com")
-            result = await client.patch(f"/users/123", json=update_data)
-            ```
-
-            PATCH with response model:
-            ```python
-            class User(BaseModel):
-                id: int
-                name: str
-                email: str
-                updated_at: datetime
-
-            # Update a field and get the updated resource
-            result = await client.patch(
-                "/users/123",
-                json={"status": "inactive"},
-                response_model=User
-            )
-
-            if result.data:
-                print(f"User updated at: {result.data.updated_at}")
-            ```
-
-            PATCH with JSON Merge Patch format (RFC 7396):
-            ```python
-            # Update nested fields using JSON Merge Patch
-            result = await client.patch(
-                "/users/123",
-                json={
-                    "settings": {
-                        "notifications": {
-                            "email": False,
-                            "sms": True
-                        }
-                    }
-                }
-            )
-            ```
         """
         return await self._serialize_model_data(
             "PATCH",
@@ -2196,55 +1500,6 @@ class Client:
 
         Returns:
             Result object containing the response, parsed data, error, and metrics.
-
-        Examples:
-            Basic DELETE request:
-            ```python
-            # Delete a user by ID
-            user_id = 123
-            result = await client.delete(f"/users/{user_id}")
-
-            if result.response and result.response.is_success:
-                print(f"User {user_id} successfully deleted")
-            ```
-
-            DELETE with query parameters:
-            ```python
-            # Delete all users with a specific role
-            result = await client.delete(
-                "/users",
-                params={"role": "guest", "created_before": "2023-01-01"}
-            )
-            ```
-
-            DELETE with response parsing:
-            ```python
-            class DeletionResponse(BaseModel):
-                success: bool
-                affected_count: int
-
-            result = await client.delete(
-                "/users/bulk",
-                json={"ids": [1, 2, 3]},
-                response_model=DeletionResponse
-            )
-
-            if result.data:
-                print(f"Deleted {result.data.affected_count} users")
-            ```
-
-            Handling DELETE errors:
-            ```python
-            result = await client.delete("/users/123")
-
-            if result.error:
-                if isinstance(result.error, NotFoundError):
-                    print("User not found")
-                elif isinstance(result.error, ForbiddenError):
-                    print("You don't have permission to delete this user")
-                else:
-                    print(f"Error: {result.error}")
-            ```
         """
         return await self.request(
             "DELETE", url, response_model=response_model, timeout=timeout, **kwargs
@@ -2272,47 +1527,6 @@ class Client:
 
         Returns:
             Result object containing the response headers without body content.
-
-        Examples:
-            Check if a resource exists:
-            ```python
-            # Check if a file exists without downloading it
-            result = await client.head("/files/large-report.pdf")
-
-            if result.response and result.response.is_success:
-                print("File exists")
-            else:
-                print("File not found")
-            ```
-
-            Get resource metadata:
-            ```python
-            # Get file size and content type
-            result = await client.head("/files/document.pdf")
-
-            if result.response and result.response.is_success:
-                content_length = result.response.headers.get("content-length")
-                content_type = result.response.headers.get("content-type")
-
-                print(f"File size: {content_length} bytes")
-                print(f"Content type: {content_type}")
-            ```
-
-            Check if a resource has been modified:
-            ```python
-            # Check if a resource has been modified since a specific time
-            last_modified = "Wed, 21 Oct 2023 07:28:00 GMT"
-
-            result = await client.head(
-                "/api/data",
-                headers={"If-Modified-Since": last_modified}
-            )
-
-            if result.response.status_code == 304:  # Not Modified
-                print("Resource has not been modified")
-            elif result.response.is_success:
-                print("Resource has been modified")
-            ```
         """
         return await self.request("HEAD", url, timeout=timeout, **kwargs)
 
@@ -2338,48 +1552,6 @@ class Client:
 
         Returns:
             Result object containing the response with information about available methods.
-
-        Examples:
-            Check supported methods:
-            ```python
-            # Check which HTTP methods are supported for a resource
-            result = await client.options("/api/users")
-
-            if result.response and result.response.is_success:
-                # The Allow header lists supported methods
-                allow_header = result.response.headers.get("Allow")
-                if allow_header:
-                    print(f"Supported methods: {allow_header}")
-                    # Example output: "Supported methods: GET, POST, PUT, DELETE"
-
-                # CORS headers may also be present
-                cors_methods = result.response.headers.get("Access-Control-Allow-Methods")
-                if cors_methods:
-                    print(f"CORS allowed methods: {cors_methods}")
-            ```
-
-            CORS preflight request:
-            ```python
-            # Perform a CORS preflight request with specific headers
-            result = await client.options(
-                "/api/users",
-                headers={
-                    "Origin": "https://example.com",
-                    "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "Content-Type, Authorization"
-                }
-            )
-
-            if result.response and result.response.is_success:
-                # Check CORS response headers
-                allowed_origin = result.response.headers.get("Access-Control-Allow-Origin")
-                allowed_headers = result.response.headers.get("Access-Control-Allow-Headers")
-                allowed_methods = result.response.headers.get("Access-Control-Allow-Methods")
-
-                print(f"Allowed origin: {allowed_origin}")
-                print(f"Allowed headers: {allowed_headers}")
-                print(f"Allowed methods: {allowed_methods}")
-            ```
         """
         return await self.request("OPTIONS", url, timeout=timeout, **kwargs)
 
@@ -2397,7 +1569,7 @@ class Client:
         Returns:
             Middleware instance or None if not found.
         """
-        for mw in self._middleware_chain:
+        for mw in self._middleware_chain.middleware:
             if isinstance(mw, middleware_type):
                 return mw
         return None
@@ -2443,7 +1615,7 @@ class Client:
             return await self.metrics_exporter.export()
 
         # Create a temporary exporter if none configured
-        from .metrics.dictionary_exporter import DictionaryExporter
+        from ..metrics.dictionary_exporter import DictionaryExporter
 
         temp_exporter = DictionaryExporter(self.metrics_collector)
         return await temp_exporter.export(
@@ -2494,7 +1666,7 @@ class Client:
 
         This method ensures proper cleanup of all resources used by the client:
         - Closes the underlying httpx client
-        - Closes any cache backends used by middleware
+        - Shuts down the middleware chain
         - Marks the client as closed to prevent further use
 
         It's safe to call this method multiple times, as subsequent calls will be no-ops.
@@ -2506,15 +1678,9 @@ class Client:
                 logger.debug("Closing httpx client")
                 await self._http_client.aclose()
 
-                # Close all middleware components that need cleanup
-
-                # 1. Close cache backend if present
-                cache_mw = self.get_middleware(CacheMiddleware)
-                if cache_mw and hasattr(cache_mw, "close_backend"):
-                    logger.debug("Closing cache backend")
-                    await cache_mw.close_backend()
-
-                # Add any future middleware cleanup here as needed
+                # Shut down the middleware chain
+                logger.debug("Shutting down middleware chain")
+                await self._middleware_chain.shutdown()
 
                 logger.debug("HTTP client successfully closed")
             except Exception as e:
@@ -2526,6 +1692,8 @@ class Client:
 
     async def __aenter__(self) -> "Client":
         """Support for async context manager."""
+        # Initialize the middleware chain when entering the context
+        await self._middleware_chain.initialize({"client_config": self.config})
         return self
 
     async def __aexit__(

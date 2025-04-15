@@ -20,29 +20,14 @@ for the built-in middleware components.
 """
 
 from .context import RequestContext
-from .base import Middleware
-from .cache import CacheMiddleware
-from .circuit_breaker import CircuitBreakerMiddleware
-from .metrics import MetricsMiddleware
-from .rate_limit import RateLimitMiddleware
-from .retry import RetryMiddleware
+from .interface import CallableMiddleware, LifecycleMiddleware, Middleware
+from .chain import MiddlewareChain
 
-# Default middleware chain order (from outermost to innermost)
-DEFAULT_MIDDLEWARE_CHAIN = [
-    MetricsMiddleware,  # Always first to wrap everything
-    CacheMiddleware,  # Early check to short-circuit if cached
-    CircuitBreakerMiddleware,  # Check circuit breaker before rate limiting
-    RateLimitMiddleware,  # Apply rate limiting
-    RetryMiddleware,  # Handle retries last, just around the actual HTTP call
-]
 
 __all__ = [
     "RequestContext",
+    "CallableMiddleware",
+    "LifecycleMiddleware",
     "Middleware",
-    "MetricsMiddleware",
-    "RetryMiddleware",
-    "CacheMiddleware",
-    "RateLimitMiddleware",
-    "CircuitBreakerMiddleware",
-    "DEFAULT_MIDDLEWARE_CHAIN",
+    "MiddlewareChain",
 ]
