@@ -143,7 +143,6 @@ class CacheMiddleware:
         """
         self.cache_backend = cache_backend
         self.default_ttl = config.default_ttl
-        self.respect_cache_control = config.respect_cache_control_headers
         self.excluded_paths = config.excluded_paths
         self.key_builder = config.key_builder or get_cache_key
 
@@ -160,9 +159,7 @@ class CacheMiddleware:
         self.compression_level = getattr(config, "compression_level", 6)
         self.compression_min_size = getattr(config, "compression_min_size", 1024)
 
-        # RFC compliance options
-        self.cache_vary_headers = getattr(config, "cache_vary_headers", True)
-        self.respect_expires_header = getattr(config, "respect_expires_header", True)
+        # Cache based on status code
         self.cache_non_success_responses = getattr(
             config, "cache_non_success_responses", False
         )
@@ -171,31 +168,6 @@ class CacheMiddleware:
         self._excluded_patterns = [
             re.compile(pattern) for pattern in self.excluded_paths
         ]
-
-        # Standard headers that affect caching
-        self.standard_vary_headers = {
-            "accept",
-            "accept-language",
-            "accept-encoding",
-            "accept-charset",
-            "user-agent",
-            "origin",
-        }
-
-        # Standard headers that shouldn't vary caching
-        self.non_varying_headers = {
-            "connection",
-            "keep-alive",
-            "proxy-connection",
-            "transfer-encoding",
-            "te",  # codespell:ignore
-            "trailer",
-            "proxy-authorization",
-            "proxy-authenticate",
-            "upgrade",
-            "content-length",
-            "content-range",
-        }
 
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with async operations if needed.
@@ -271,22 +243,7 @@ class CacheMiddleware:
                 # Deserialize the response
                 response = loads(cached_data)
 
-                # Check for Vary header conditions
-                if self.cache_vary_headers and not self._vary_headers_match(
-                    context.request, response
-                ):
-                    logger.debug(
-                        f"[{context.request_id}] Cache miss due to Vary header mismatch for {context.request.url}"
-                    )
-
-                    # Record cache miss in metrics
-                    if context.metrics_collector:
-                        await context.metrics_collector.record_middleware_metric(
-                            MetricKeys.CACHE_MISSES
-                        )
-
-                    # Continue with the request
-                    return await call_next(context)
+                # No Vary header checking anymore, we consider all cache hits valid
 
                 # Cache hit - use the cached response
                 context.response = response
@@ -443,7 +400,7 @@ class CacheMiddleware:
                 )
 
     def _is_cacheable(self, context: RequestContext) -> bool:
-        """Check if a request is cacheable according to RFC 7234.
+        """Check if a request should be cached.
 
         Args:
             context: The request context
@@ -469,139 +426,18 @@ class CacheMiddleware:
                 )
                 return False
 
-        # Check request cache control headers
+        # Don't cache requests with Authorization header for security reasons
         if request.headers:
-            cache_control = request.headers.get("Cache-Control", "")
-            pragma = request.headers.get("Pragma", "")
-
-            # Parse Cache-Control directives
-            directives: Dict[str, Any] = {}
-            for part in cache_control.split(","):
-                part = part.strip().lower()
-                if not part:
-                    continue
-
-                if "=" in part:
-                    key, value = part.split("=", 1)
-                    directives[key.strip()] = value.strip()
-                else:
-                    directives[part] = True
-
-            # Don't cache if client explicitly asks not to
-            if "no-store" in directives:
-                logger.debug(
-                    f"[{context.request_id}] Request contains Cache-Control: no-store directive"
-                )
-                return False
-
-            # Check for no-cache directive
-            if "no-cache" in directives:
-                logger.debug(
-                    f"[{context.request_id}] Request contains Cache-Control: no-cache directive"
-                )
-                return False
-
-            # Check Pragma: no-cache for HTTP/1.0 compatibility
-            if "no-cache" in pragma.lower():
-                logger.debug(
-                    f"[{context.request_id}] Request contains Pragma: no-cache header"
-                )
-                return False
-
-            # Check for Authorization header
-            if "Authorization" in request.headers:
-                logger.debug(
-                    f"[{context.request_id}] Request contains Authorization header"
-                )
-
-                # Check if response explicitly allows caching
-                if context.response and context.response.headers:
-                    resp_cache_control = context.response.headers.get(
-                        "Cache-Control", ""
-                    )
-                    resp_directives: Dict[str, Any] = {}
-                    for part in resp_cache_control.split(","):
-                        part = part.strip().lower()
-                        if not part:
-                            continue
-                        if "=" in part:
-                            key, value = part.split("=", 1)
-                            resp_directives[key.strip()] = value.strip()
-                        else:
-                            resp_directives[part] = True
-
-                    # Per RFC 7234, a shared cache MUST NOT store a response to a
-                    # request with an Authorization header field unless it has explicit
-                    # freshness information or Cache-Control: public
-                    cacheable_with_auth = (
-                        "public" in resp_directives
-                        or "max-age" in resp_directives
-                        or "s-maxage" in resp_directives
-                    )
-
-                    if not cacheable_with_auth:
-                        logger.debug(
-                            f"[{context.request_id}] Request contains Authorization header without "
-                            f"response marking it as explicitly cacheable"
-                        )
-                        return False
-                else:
-                    # No response yet, so default to not cacheable for security
+            for header_name in request.headers:
+                # Case-insensitive check for Authorization header
+                if header_name.lower() == "authorization":
                     logger.debug(
-                        f"[{context.request_id}] Request contains Authorization header "
-                        f"but no response yet to check for cacheability"
+                        f"[{context.request_id}] Request contains Authorization header - not caching"
                     )
                     return False
 
-        # Check response headers if response exists
+        # Status code check for responses
         if context.response:
-            response_cache_control = context.response.headers.get("Cache-Control", "")
-            resp_directives = {}
-            for part in response_cache_control.split(","):
-                part = part.strip().lower()
-                if not part:
-                    continue
-                if "=" in part:
-                    key, value = part.split("=", 1)
-                    resp_directives[key.strip()] = value.strip()
-                else:
-                    resp_directives[part] = True
-
-            # Don't cache responses with no-store
-            if "no-store" in resp_directives:
-                logger.debug(
-                    f"[{context.request_id}] Response contains Cache-Control: no-store directive"
-                )
-                return False
-
-            # For no-cache, we can still store but must revalidate before use
-            # Since we don't support revalidation yet, treat as uncacheable
-            if "no-cache" in resp_directives:
-                logger.debug(
-                    f"[{context.request_id}] Response contains Cache-Control: no-cache directive"
-                )
-                return False
-
-            # Don't cache private responses in shared cache
-            if "private" in resp_directives:
-                logger.debug(
-                    f"[{context.request_id}] Response contains Cache-Control: private directive"
-                )
-                return False
-
-            # Check Vary header
-            vary = context.response.headers.get("Vary", "")
-            if vary:
-                vary_fields = [field.strip().lower() for field in vary.split(",")]
-
-                # Vary: * means each request is unique
-                if "*" in vary_fields:
-                    logger.debug(
-                        f"[{context.request_id}] Response contains Vary: * header"
-                    )
-                    return False
-
-            # Status code check
             status_code = context.response.status_code
 
             # Handle 304 Not Modified (should not be cached separately)
@@ -611,201 +447,47 @@ class CacheMiddleware:
                 )
                 return False
 
-            # Only cache cacheable by default status codes
+            # Only cache success responses by default
             cacheable_by_default = (
                 (200 <= status_code < 300)  # 2xx Success
                 or status_code == 404  # 404 Not Found
             )
 
-            if not cacheable_by_default:
-                if not self.cache_non_success_responses:
-                    logger.debug(
-                        f"[{context.request_id}] Non-cacheable status code ({status_code}) "
-                        f"and cache_non_success_responses=False"
-                    )
-                    return False
-
-                # Even with cache_non_success_responses=True, we need explicit freshness
-                has_explicit_freshness = (
-                    "max-age" in resp_directives or "s-maxage" in resp_directives
+            if not cacheable_by_default and not self.cache_non_success_responses:
+                logger.debug(
+                    f"[{context.request_id}] Non-cacheable status code ({status_code}) "
+                    f"and cache_non_success_responses=False"
                 )
-
-                if not has_explicit_freshness:
-                    logger.debug(
-                        f"[{context.request_id}] Non-cacheable status code ({status_code}) "
-                        f"without explicit freshness information in Cache-Control"
-                    )
-                    return False
+                return False
 
         # If we made it here, the request/response is cacheable
         return True
 
     def _get_cache_ttl(self, response: Response) -> int:
-        """Determine TTL from response headers or default based on RFC 7234.
+        """Determine TTL for caching.
 
         Args:
             response: The HTTP response
 
         Returns:
-            The TTL in seconds (0 means do not cache)
+            The TTL in seconds
         """
-        # Skip header processing if configured not to respect cache control
-        if not self.respect_cache_control:
-            return self.default_ttl
-
-        # Track presence of Cache-Control
-
-        # Check for Cache-Control header
-        cache_control = response.headers.get("Cache-Control", "")
-
-        # Parse Cache-Control directives
-        directives: Dict[str, Any] = {}
-        for part in cache_control.split(","):
-            part = part.strip().lower()
-            if not part:
-                continue
-
-            if "=" in part:
-                key, value = part.split("=", 1)
-                directives[key.strip()] = value.strip()
-            else:
-                directives[part] = True
-
-        # Check for caching prevention directives
-        if "no-store" in directives:
-            logger.debug("Cache-Control: no-store directive prevents caching")
-            return 0
-
-        if "no-cache" in directives:
-            logger.debug(
-                "Cache-Control: no-cache directive requires validation, not caching"
-            )
-            return 0
-
-        if "private" in directives:
-            logger.debug("Cache-Control: private directive prevents shared caching")
-            return 0
-
-        # Check for s-maxage (shared cache) directive first
-        if "s-maxage" in directives:
-            try:
-                ttl = int(directives["s-maxage"])
-                if ttl <= 0:
-                    logger.debug(f"Cache-Control: s-maxage={ttl} indicates no caching")
-                    return 0
-                logger.debug(f"Using Cache-Control: s-maxage directive: {ttl}s")
-                return ttl
-            except (ValueError, TypeError) as e:
-                logger.warning(f"Invalid s-maxage value: {directives['s-maxage']}: {e}")
-
-        # Check for max-age directive
-        if "max-age" in directives:
-            try:
-                ttl = int(directives["max-age"])
-                if ttl <= 0:
-                    logger.debug(f"Cache-Control: max-age={ttl} indicates no caching")
-                    return 0
-                logger.debug(f"Using Cache-Control: max-age directive: {ttl}s")
-                return ttl
-            except (ValueError, TypeError) as e:
-                logger.warning(f"Invalid max-age value: {directives['max-age']}: {e}")
-
-        # Use default TTL
-        logger.debug(
-            f"No explicit freshness information, using default TTL: {self.default_ttl}s"
-        )
+        # Always use the default TTL since we don't parse cache headers anymore
+        logger.debug(f"Using default TTL: {self.default_ttl}s")
         return self.default_ttl
 
     def _vary_headers_match(self, request: Request, cached_response: Response) -> bool:
-        """Check if request headers match the Vary conditions in cached response.
+        """This method is a stub since we've removed Vary header processing.
+
+        We always return True to indicate a cache hit is valid regardless of Vary headers.
 
         Args:
             request: The current request
-            cached_response: The cached response with potential Vary header
+            cached_response: The cached response
 
         Returns:
-            True if request headers match Vary conditions, False otherwise
+            Always returns True
         """
-        # If we're not respecting vary headers, always match
-        if not self.cache_vary_headers:
-            return True
-
-        # Extract the Vary header value
-        vary = cached_response.headers.get("Vary", "")
-        if not vary:
-            return True
-
-        # Parse the Vary header into a list of fields
-        vary_fields = [
-            field.strip().lower() for field in vary.split(",") if field.strip()
-        ]
-
-        # If "*" is in Vary, never match (each request is unique)
-        if "*" in vary_fields:
-            logger.debug("Vary header contains '*', indicating each request is unique")
-            return False
-
-        # Filter out connection-specific headers
-        filtered_vary_fields = [
-            field for field in vary_fields if field not in self.non_varying_headers
-        ]
-        vary_fields = filtered_vary_fields
-
-        # Check cached_response for original request headers
-        if not hasattr(cached_response, "request") or not cached_response.request:
-            logger.warning(
-                "Cached response missing original request, can't verify Vary"
-            )
-            return False
-
-        # Get original and current request headers
-        original_headers = cached_response.request.headers or {}
-        current_headers = request.headers or {}
-
-        # Skip vary checking if no fields to compare
-        if not vary_fields:
-            return True
-
-        # Check each header in Vary
-        for header in vary_fields:
-            if not header:
-                continue
-
-            # Get values from both requests, defaulting to empty string
-            original_value = ""
-            current_value = ""
-
-            # Find case-insensitive header match
-            for k, v in original_headers.items():
-                if k.lower() == header:
-                    original_value = v
-                    break
-
-            for k, v in current_headers.items():
-                if k.lower() == header:
-                    current_value = v
-                    break
-
-            # For standard headers that affect content negotiation
-            if header in self.standard_vary_headers:
-                # For simplicity in this implementation, we just do exact matching
-                # A more complete implementation would handle quality values and wildcards
-                if original_value != current_value:
-                    logger.debug(
-                        f"Vary header mismatch for {header}: "
-                        f"original='{original_value}' vs current='{current_value}'"
-                    )
-                    return False
-
-            # For non-standard headers, exact match is required
-            elif original_value != current_value:
-                logger.debug(
-                    f"Vary header mismatch for {header}: "
-                    f"original='{original_value}' vs current='{current_value}'"
-                )
-                return False
-
-        # All Vary headers matched
         return True
 
     async def shutdown(self) -> None:

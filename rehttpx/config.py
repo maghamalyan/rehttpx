@@ -20,7 +20,9 @@ from pydantic import (
     ValidationError,
 )
 
-from rehttpx import RetryConfig, RateLimitConfig, CircuitBreakerConfig
+from rehttpx.retry.config import RetryConfig
+from rehttpx.rate_limit.config import RateLimitConfig
+from rehttpx.circuit_breaker.config import CircuitBreakerConfig
 
 
 @dataclass
@@ -488,8 +490,7 @@ class CacheConfig:
             Minimum value: 0
             Recommended range: 60-3600
             Examples: 300, 600, 3600
-            Note: How long responses remain in cache by default. Overridden by Cache-Control
-            headers if respect_cache_control_headers=True.
+            Note: How long responses remain in cache by default.
 
         backend: The cache backend configuration (Redis or memory).
             Default: None
@@ -501,12 +502,6 @@ class CacheConfig:
             Examples: ["/auth/*", "/users/*/private", "/dynamic/**"]
             Note: Glob patterns for paths that should never be cached. Typically includes
             authentication endpoints, user-specific data, and dynamic content.
-
-        respect_cache_control_headers: Whether to respect Cache-Control headers.
-            Default: True
-            Examples: True, False
-            Note: When True, HTTP Cache-Control headers from the server take precedence over
-            default_ttl. Set to False to ignore these headers.
 
         key_builder: Optional custom function to generate cache keys.
             Default: None
@@ -535,23 +530,11 @@ class CacheConfig:
             Note: Only responses larger than this size will be compressed. Compressing very
             small responses adds overhead without significant storage savings.
 
-        cache_vary_headers: Whether to respect Vary headers for cache hits.
-            Default: True
-            Examples: True, False
-            Note: When True, the Vary header in responses is used to determine cache hits.
-            Set to False to ignore Vary headers (not RFC compliant but can increase cache hits).
-
-        respect_expires_header: Whether to respect Expires header for TTL calculation.
-            Default: True
-            Examples: True, False
-            Note: When True, the Expires header is used to determine cache TTL if no
-            Cache-Control directives are present. Set to False to always use default_ttl instead.
-
         cache_non_success_responses: Whether to cache non-success (non-2xx) responses.
             Default: False
             Examples: False, True
-            Note: When True, responses with status codes outside the 200-299 range may be cached
-            if they have explicit freshness information. Use with caution as it can cache error responses.
+            Note: When True, responses with status codes outside the 200-299 range may be cached.
+            Use with caution as it can cache error responses.
 
         include_headers_in_key: Whether to include headers in the cache key.
             Default: False
@@ -622,8 +605,7 @@ class CacheConfig:
         cache_config = CacheConfig(
             enabled=True,
             backend=MemoryCacheOptions(),
-            key_builder=custom_key_builder,
-            respect_cache_control_headers=False  # Ignore Cache-Control headers
+            key_builder=custom_key_builder
         )
         ```
     """
@@ -632,13 +614,10 @@ class CacheConfig:
     default_ttl: int = field(default=300)
     backend: Optional[CacheBackend] = field(default=None)
     excluded_paths: List[str] = field(default_factory=list)
-    respect_cache_control_headers: bool = field(default=True)
     key_builder: Optional[Callable] = field(default=None)
     use_compression: bool = field(default=False)
     compression_level: int = field(default=6)
     compression_min_size: int = field(default=1024)
-    cache_vary_headers: bool = field(default=True)
-    respect_expires_header: bool = field(default=True)
     cache_non_success_responses: bool = field(default=False)
     include_headers_in_key: bool = field(default=False)
     cache_key_headers: Optional[List[str]] = field(default=None)
@@ -1286,15 +1265,13 @@ class ClientConfig:
         }
     )
     raise_for_status: bool = field(default=True)
-    retry: Optional[RetryConfig] = field(default_factory=RetryConfig)
+    retry: Optional[Any] = field(default=None)  # Will be set in post_init
     cache: Optional[CacheConfig] = field(
         default_factory=lambda: CacheConfig(backend=MemoryCacheOptions())
     )
     auth: Optional[httpx.Auth] = field(default=None)
-    rate_limit: Optional[RateLimitConfig] = field(default_factory=RateLimitConfig)
-    circuit_breaker: Optional[CircuitBreakerConfig] = field(
-        default_factory=CircuitBreakerConfig
-    )
+    rate_limit: Optional[Any] = field(default=None)  # Will be set in post_init
+    circuit_breaker: Optional[Any] = field(default=None)  # Will be set in post_init
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     follow_redirects: bool = field(default=True)
     max_redirects: int = field(default=10)
@@ -1326,3 +1303,11 @@ class ClientConfig:
             raise ValueError(
                 f"max_redirects must be at least 1, got {self.max_redirects}"
             )
+
+        # Set default config values for middleware components
+        if self.retry is None:
+            self.retry = RetryConfig()
+        if self.rate_limit is None:
+            self.rate_limit = RateLimitConfig()
+        if self.circuit_breaker is None:
+            self.circuit_breaker = CircuitBreakerConfig()
