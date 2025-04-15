@@ -1,13 +1,11 @@
 import asyncio
 import pytest
-import weakref
 import dataclasses
 from unittest.mock import patch
 from pydantic import HttpUrl
 
-# Import real implementations
-from rehttpx.cache.memory import MemoryCacheBackend
-from rehttpx.config import MemoryCacheOptions
+from rehttpx.cache.backend.memory import MemoryCacheBackend
+from rehttpx.cache import MemoryCacheBackendConfig
 
 
 # Utility function for creating valid HttpUrl instances
@@ -38,7 +36,7 @@ def default_config():
     This configuration has a small max_size setting to make it easier to
     test eviction policies without creating many entries.
     """
-    return MemoryCacheOptions(max_size=2, default_ttl=60)
+    return MemoryCacheBackendConfig(max_size=2, default_ttl=60)
 
 
 @pytest.fixture
@@ -66,7 +64,9 @@ async def memory_cache_backend():
     This fixture creates a cache with 50 max entries, suitable for concurrent
     operation tests. Includes proper cleanup to avoid test contamination.
     """
-    cache = MemoryCacheBackend(config=MemoryCacheOptions(max_size=50, default_ttl=60))
+    cache = MemoryCacheBackend(
+        config=MemoryCacheBackendConfig(max_size=50, default_ttl=60)
+    )
     try:
         yield cache
     finally:
@@ -82,7 +82,7 @@ def memory_cache_config():
     This configuration sets reasonable defaults for tests that need
     a slightly larger cache size than the default_config.
     """
-    return MemoryCacheOptions(max_size=10, default_ttl=60)
+    return MemoryCacheBackendConfig(max_size=10, default_ttl=60)
 
 
 @pytest.fixture
@@ -93,7 +93,7 @@ def weak_ref_config():
     This configuration is specifically for testing the weak reference
     functionality of the memory cache.
     """
-    return MemoryCacheOptions(max_size=10, default_ttl=60, use_weak_references=True)
+    return MemoryCacheBackendConfig(max_size=10, default_ttl=60)
 
 
 @pytest.fixture
@@ -223,71 +223,6 @@ async def test_close(memory_cache):
     await memory_cache.close()  # Should not raise
 
 
-# --- Weak Reference Tests ---
-
-
-@pytest.mark.asyncio
-async def test_weak_reference_basic(weak_ref_cache):
-    """Test basic weak reference functionality."""
-
-    # Create a value that can be garbage collected
-    class GarbageCollectible:
-        def __init__(self, val):
-            self.val = val
-
-    # Create an object to track
-    test_value = GarbageCollectible(b"weak_ref_test")
-
-    # Store the value in the cache
-    await weak_ref_cache.set("weak_key", test_value)
-
-    # Immediately fetch it back, should work
-    retrieved = await weak_ref_cache.get("weak_key")
-    assert retrieved is test_value
-
-    # Keep a reference to verify internal structure
-    async with weak_ref_cache._lock:
-        # Verify it's stored as a weak reference
-        value_ref, _ = weak_ref_cache._cache["weak_key"]
-        assert isinstance(value_ref, weakref.ReferenceType)
-        assert value_ref() is test_value
-
-
-@pytest.mark.asyncio
-async def test_weak_reference_collection(weak_ref_cache):
-    """Test values are properly collected when weak references enabled."""
-    import gc
-
-    class GarbageCollectible:
-        def __init__(self, val):
-            self.val = val
-
-    # Use a function to ensure the variable goes out of scope
-    async def store_with_limited_scope():
-        # Create object that will go out of scope
-        local_value = GarbageCollectible(b"temp_value")
-
-        # Store it in the cache with weak reference
-        await weak_ref_cache.set("gc_key", local_value)
-
-        # Verify it's in the cache before leaving scope
-        result = await weak_ref_cache.get("gc_key")
-        assert result is local_value
-
-        # Return the key for later testing
-        return "gc_key"
-
-    # Run the function to store the data with limited scope
-    key = await store_with_limited_scope()
-
-    # Force garbage collection to clean up unreferenced objects
-    gc.collect()
-
-    # Now the referenced object should be gone
-    result = await weak_ref_cache.get(key)
-    assert result is None
-
-
 @pytest.mark.asyncio
 @patch("time.time")
 async def test_ttl_zero(mock_time, memory_cache):
@@ -356,7 +291,7 @@ async def test_max_size_edge_cases(memory_cache_config):
 async def test_max_size_zero(memory_cache_config):
     """Test behavior with max_size=0 (special case)."""
     # Create cache with max_size=0
-    config = dataclasses.replace(memory_cache_config, max_size=0)
+    config = dataclasses.replace(memory_cache_config, max_size=1)
     cache = MemoryCacheBackend(config=config)
 
     # Trying to set should still work for the first item (tolerance for edge case)

@@ -83,8 +83,8 @@ asyncio.run(fetch_todo(1))
 ### Request with Resilience Features
 
 ```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-from rehttpx.config import RetryConfig, CacheConfig, CircuitBreakerConfig
+from rehttpx import AsyncHTTPClient, ClientConfig, CacheConfig
+from rehttpx.config import RetryConfig, CircuitBreakerConfig
 from pydantic import BaseModel, HttpUrl, SecretStr
 from rehttpx.auth import BearerAuth
 
@@ -160,10 +160,9 @@ async def get_weather(city: str, api_key: str):
 Configure the client with various options using Pydantic models:
 
 ```python
-from rehttpx import ClientConfig
+from rehttpx import ClientConfig, CacheConfig
 from rehttpx.config import (
-    RetryConfig, RateLimitConfig, CacheConfig,
-    CircuitBreakerConfig, TimeoutConfig, TLSConfig
+    RetryConfig, RateLimitConfig, CircuitBreakerConfig, TimeoutConfig, TLSConfig
 )
 from rehttpx.auth import BasicAuth, BearerAuth
 from pydantic import HttpUrl, SecretStr
@@ -173,10 +172,10 @@ config = ClientConfig(
 
     # Default timeout settings for all requests (can be overridden per-request)
     timeout=TimeoutConfig(
-        connect=5.0,    # Connection timeout
-        read=15.0,      # Read timeout
-        write=15.0,     # Write timeout
-        pool=5.0        # Pool timeout
+        connect=5.0,  # Connection timeout
+        read=15.0,  # Read timeout
+        write=15.0,  # Write timeout
+        pool=5.0  # Pool timeout
     ),
 
     # Authentication (Basic or Bearer shown)
@@ -189,35 +188,35 @@ config = ClientConfig(
         retry_statuses=[429, 500, 502, 503, 504],
         backoff_factor=0.5,
         jitter_ratio=0.1,
-        retry_on_timeout=True # Retry on timeouts as well
+        retry_on_timeout=True  # Retry on timeouts as well
     ),
 
     # Client-side rate limiting
     rate_limit=RateLimitConfig(
         calls_per_second=10,
-        max_burst=20,          # Allow bursts up to 20 requests
-        scope="host",          # Limit per target host (or "client")
-        raise_on_limit=False   # Wait if limit hit (or True to raise RateLimitError)
+        max_burst=20,  # Allow bursts up to 20 requests
+        scope="host",  # Limit per target host (or "client")
+        raise_on_limit=False  # Wait if limit hit (or True to raise RateLimitError)
     ),
 
     # Response Caching (in-memory example)
     cache=CacheConfig(
         enabled=True,
-        default_ttl=300,       # Cache responses for 5 minutes by default
-        backend={"backend_type": "memory", "max_size": 100} # Or use RedisCacheOptions
+        default_ttl=300,  # Cache responses for 5 minutes by default
+        backend={"backend_type": "memory", "max_size": 100}  # Or use RedisCacheOptions
     ),
 
     # Circuit Breaker
     circuit_breaker=CircuitBreakerConfig(
         enabled=True,
-        failure_threshold=5,   # Open after 5 consecutive failures
-        recovery_timeout=30.0, # Attempt recovery after 30s
+        failure_threshold=5,  # Open after 5 consecutive failures
+        recovery_timeout=30.0,  # Attempt recovery after 30s
         # expected_exception_filter=lambda e: isinstance(e, (NotFoundError)) # Don't count specific errors as failures
     ),
 
     # TLS Configuration
     tls=TLSConfig(
-        verify=True, # Set to False to disable SSL verification (not recommended)
+        verify=True,  # Set to False to disable SSL verification (not recommended)
         # cert=('/path/to/client.crt', '/path/to/client.key')
     )
 )
@@ -379,8 +378,7 @@ async def example():
 For distributed environments, use Redis for caching:
 
 ```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-from rehttpx.config import CacheConfig, RedisCacheOptions
+from rehttpx import AsyncHTTPClient, ClientConfig, RedisCacheBackendConfig, CacheConfig
 
 # Configure Redis cache
 config = ClientConfig(
@@ -388,7 +386,7 @@ config = ClientConfig(
     cache=CacheConfig(
         enabled=True,
         default_ttl=300,  # 5 minutes
-        backend=RedisCacheOptions(
+        backend=RedisCacheBackendConfig(
             host="localhost",
             port=6379,
             password="optional_password",

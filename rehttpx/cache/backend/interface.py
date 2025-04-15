@@ -1,7 +1,7 @@
 """
-Abstract base class for cache backend implementations.
+Interface protocol for cache backend implementations.
 
-This module defines the interface that all cache backends must implement.
+This module defines the protocol interface that all cache backends must implement.
 It provides the contract for basic cache operations including get, set,
 delete, clear, and close methods. The interface is designed to be minimal
 yet complete for HTTP response caching needs.
@@ -10,13 +10,12 @@ Cache backends are used by the CacheMiddleware component to store and retrieve
 HTTP responses. All operations are async to support asynchronous IO.
 """
 
-from abc import ABC, abstractmethod
-from typing import Optional
+from typing import Optional, Protocol, runtime_checkable
 
 
-class CacheBackend(ABC):
-    """
-    Abstract base class defining the interface for cache storage implementations.
+@runtime_checkable
+class CacheBackend(Protocol):
+    """Protocol defining the interface for cache storage implementations.
 
     This interface provides the fundamental operations needed for any cache
     backend implementation, including storing, retrieving, and managing cached
@@ -29,14 +28,18 @@ class CacheBackend(ABC):
     - Thread/async safety
     - Resource management (connections, memory)
 
-    Custom cache backends should inherit from this class and implement all
-    abstract methods.
+    Custom cache backends should implement this protocol.
     """
 
-    @abstractmethod
-    async def get(self: "CacheBackend", key: str) -> Optional[bytes]:
+    async def initialize(self) -> None:
+        """Initialize the cache backend, if needed.
+
+        This method is called by the middleware to perform any necessary setup.
         """
-        Retrieve an item from the cache by its key.
+        ...
+
+    async def get(self, key: str) -> Optional[bytes]:
+        """Retrieve an item from the cache by its key.
 
         Args:
             key: The unique identifier for the cached item.
@@ -44,14 +47,10 @@ class CacheBackend(ABC):
         Returns:
             The cached value as bytes if found and not expired, None otherwise.
         """
-        pass
+        ...
 
-    @abstractmethod
-    async def set(
-        self: "CacheBackend", key: str, value: bytes, ttl: Optional[int] = None
-    ) -> None:
-        """
-        Store an item in the cache with an optional time-to-live.
+    async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
+        """Store an item in the cache with an optional time-to-live.
 
         Args:
             key: The unique identifier for the cached item.
@@ -59,35 +58,29 @@ class CacheBackend(ABC):
             ttl: Optional time-to-live in seconds. If None, the backend's
                  default TTL should be used.
         """
-        pass
+        ...
 
-    @abstractmethod
-    async def delete(self: "CacheBackend", key: str) -> None:
-        """
-        Delete an item from the cache by its key.
+    async def delete(self, key: str) -> None:
+        """Delete an item from the cache by its key.
 
         Args:
             key: The unique identifier for the cached item to delete.
         """
-        pass
+        ...
 
-    @abstractmethod
-    async def clear(self: "CacheBackend") -> None:
-        """
-        Clear all items from the cache.
+    async def clear(self) -> None:
+        """Clear all items from the cache.
 
         This is a potentially destructive operation and should be used with caution,
         especially in shared cache environments.
         """
-        pass
+        ...
 
-    @abstractmethod
-    async def close(self: "CacheBackend") -> None:
-        """
-        Close connections and release resources.
+    async def close(self) -> None:
+        """Close connections and release resources.
 
         This method should be called when the cache is no longer needed to ensure
         proper cleanup of resources. Implementations should make this method safe
         to call multiple times (idempotent).
         """
-        pass
+        ...

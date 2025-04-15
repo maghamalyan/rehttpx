@@ -1,26 +1,28 @@
 """
-Cache backend implementations for rehttpx.
+Cache implementations for rehttpx.
 
-This module provides cache implementations that store HTTP responses for reuse,
+This module provides caching components that store HTTP responses for reuse,
 reducing network traffic and improving performance. The module includes:
 
-- CacheBackend: Abstract base class defining the cache interface
-- MemoryCacheBackend: Local in-memory cache implementation
-- RedisCacheBackend: Distributed Redis-based cache implementation
+- Backend implementations (memory and Redis)
+- Strategy components for controlling caching policies
+- Key builders for creating cache keys from requests
+- Compression strategies for reducing storage requirements
+- Middleware for integrating caching into request flows
 
-Each implementation follows the CacheBackend interface, allowing them to be used
-interchangeably by the CacheMiddleware component. Cache backends handle TTL-based
-expiration, proper resource management, and efficient storage/retrieval.
+Each component follows a protocol-based design pattern, allowing for
+easy customization and extension.
 """
 
-from .base import CacheBackend
-from .memory import MemoryCacheBackend
-from .redis_cache import RedisCacheBackend
+from .backend import CacheBackend
 from .middleware import CacheMiddleware
+from .config import CacheConfig
+from .backend.config import MemoryCacheBackendConfig, RedisCacheBackendConfig
 
 __all__ = [
     "CacheBackend",
-    "MemoryCacheBackend",
-    "RedisCacheBackend",
     "CacheMiddleware",
+    "CacheConfig",
+    "MemoryCacheBackendConfig",
+    "RedisCacheBackendConfig",
 ]

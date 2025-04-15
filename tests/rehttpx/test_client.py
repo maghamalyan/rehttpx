@@ -49,7 +49,7 @@ def default_client_config():
     """Provides a default ClientConfig."""
     # Disable cache by default for basic tests
     config = ClientConfig(base_url="http://test.com")
-    config.cache.enabled = False
+    config.cache = None
     return config
 
 

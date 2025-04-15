@@ -24,8 +24,7 @@ import httpx
 from pydantic import BaseModel, HttpUrl
 from urllib.parse import urljoin
 from ..middleware import MiddlewareChain, Middleware, RequestContext
-from ..cache import CacheBackend
-from ..config import ClientConfig, MemoryCacheOptions, RedisCacheOptions, TimeoutConfig
+from ..config import ClientConfig, TimeoutConfig
 from ..errors import (
     HttpConnectionError,
     ErrorHandler,
@@ -44,7 +43,6 @@ from .request import Request
 from .response import Response
 from .result import Result
 from .. import logging as http_logging
-
 
 logger = logging.getLogger("rehttpx")
 
@@ -204,47 +202,6 @@ class Client:
             A middleware factory instance.
         """
         return _MiddlewareFactory(self)
-
-    def _create_cache_backend(self) -> CacheBackend:
-        """
-        Create the appropriate cache backend based on configuration.
-
-        Returns:
-            Configured cache backend instance.
-
-        Raises:
-            ValueError: If cache configuration is invalid.
-        """
-        if self.config.cache is None or self.config.cache.backend is None:
-            raise ValueError("Cache is disabled")
-
-        cache_backend_type = self.config.cache.backend.backend_type
-
-        if cache_backend_type == "memory" and isinstance(
-            self.config.cache.backend, MemoryCacheOptions
-        ):
-            from ..cache.memory import MemoryCacheBackend
-
-            return MemoryCacheBackend(self.config.cache.backend)
-
-        elif cache_backend_type == "redis" and isinstance(
-            self.config.cache.backend, RedisCacheOptions
-        ):
-            from ..cache.redis_cache import RedisCacheBackend
-
-            redis_config = self.config.cache.backend
-            if not redis_config:
-                raise ValueError(
-                    "Redis cache backend configured but no Redis config provided"
-                )
-
-            cache_backend = RedisCacheBackend(redis_config)
-            host = redis_config.host
-            port = redis_config.port
-            logger.info(f"Using Redis cache backend at {host}:{port}")
-            return cache_backend
-
-        raise ValueError(f"Unsupported cache backend type: {cache_backend_type}")
 
     def _create_httpx_client(self) -> httpx.AsyncClient:
         """
@@ -1782,21 +1739,14 @@ class _MiddlewareFactory:
         Returns:
             CacheMiddleware instance or None if disabled.
         """
-        if not (self.config.cache and self.config.cache.enabled):
+        if not self.config.cache:
             return None
 
-        if not self.config.cache.backend:
-            raise ValueError("Cache middleware enabled but no cache backend configured")
-
-        cache_backend = self.client._create_cache_backend()
         logger.info(
-            f"Cache middleware enabled with {self.config.cache.backend.backend_type} backend"
+            f"Cache middleware enabled with {self.config.cache.backend.__class__} backend"
         )
 
-        return CacheMiddleware(
-            config=self.config.cache,
-            cache_backend=cache_backend,
-        )
+        return CacheMiddleware(config=self.config.cache)
 
     def _create_circuit_breaker_middleware(self) -> Optional[CircuitBreakerMiddleware]:
         """

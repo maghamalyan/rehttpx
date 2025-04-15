@@ -3,8 +3,9 @@ import redis.asyncio as redis
 from unittest.mock import patch, AsyncMock, MagicMock, call
 import asyncio
 
-from rehttpx.cache.redis_cache import RedisCacheBackend
-from rehttpx.config import RedisCacheOptions
+from rehttpx.cache.backend.redis import RedisCacheBackend
+from rehttpx.cache import RedisCacheBackendConfig
+
 
 # --- Fixtures ---
 
@@ -12,7 +13,7 @@ from rehttpx.config import RedisCacheOptions
 @pytest.fixture
 def redis_config():
     """Provides a standard RedisCacheOptions configuration for tests."""
-    return RedisCacheOptions(
+    return RedisCacheBackendConfig(
         key_prefix="test:",
         default_ttl=60,
         min_connections=1,
@@ -138,7 +139,7 @@ async def test_first_operation_connects(redis_cache):
 async def test_connection_failure():
     """Test connection failure during _ensure_connected."""
     # Create a proper config object instead of using the fixture
-    config = RedisCacheOptions(
+    config = RedisCacheBackendConfig(
         key_prefix="test:",
         default_ttl=60,
         min_connections=0,  # Explicitly set this to avoid MagicMock issues
@@ -336,17 +337,17 @@ async def test_close_redis_error(redis_cache, caplog):
 async def test_connection_pool_config():
     """Test that connection pool is properly configured."""
     # Create a Redis cache with pool configuration
-    config = RedisCacheOptions(use_connection_pool=True, max_connections=15)
+    config = RedisCacheBackendConfig(use_connection_pool=True, max_connections=15)
 
     # This is a modified patch that targets the specific function and module
     # where ConnectionPool is actually imported and used
-    with patch("rehttpx.cache.redis_cache.ConnectionPool") as mock_pool_class:
+    with patch("rehttpx.cache.backend.redis.ConnectionPool") as mock_pool_class:
         # Configure mock
         mock_pool = MagicMock()
         mock_pool_class.return_value = mock_pool
 
         # Also patch Redis to prevent actual connection attempts
-        with patch("rehttpx.cache.redis_cache.redis.Redis") as mock_redis_class:
+        with patch("rehttpx.cache.backend.redis.redis.Redis") as mock_redis_class:
             mock_redis = MagicMock()
             mock_redis.ping = AsyncMock(return_value=True)
             mock_redis.get = AsyncMock(return_value=b"test")
@@ -377,7 +378,7 @@ async def test_connection_pool_config():
 async def test_reconnection_after_error():
     """Test reconnection after a connection error."""
     # Create a config with reconnection enabled
-    config = RedisCacheOptions(
+    config = RedisCacheBackendConfig(
         reconnect_attempts=2,
         reconnect_delay=0.01,  # Fast for testing
     )
@@ -393,7 +394,8 @@ async def test_reconnection_after_error():
 
     # Set up the mock to return different instances on successive calls
     with patch(
-        "rehttpx.cache.redis_cache.redis.Redis", side_effect=[mock_redis1, mock_redis2]
+        "rehttpx.cache.backend.redis.redis.Redis",
+        side_effect=[mock_redis1, mock_redis2],
     ):
         # Also patch sleep to avoid actual waiting
         with patch("asyncio.sleep", return_value=None):

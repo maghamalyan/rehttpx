@@ -22,15 +22,13 @@ from redis.asyncio.retry import Retry
 from redis.asyncio.connection import ConnectionPool
 from redis.backoff import EqualJitterBackoff
 
-from .base import CacheBackend
-from ..config import RedisCacheOptions
+from .config import RedisCacheBackendConfig
 
 logger = logging.getLogger("rehttpx.cache.redis")
 
 
-class RedisCacheBackend(CacheBackend):
-    """
-    Redis-based cache implementation with TTL support and connection pooling.
+class RedisCacheBackend:
+    """Redis-based cache implementation with TTL support and connection pooling.
 
     This cache implementation stores data in Redis, providing a distributed,
     persistent caching solution. It's suitable for distributed applications
@@ -45,43 +43,14 @@ class RedisCacheBackend(CacheBackend):
     - Connection pooling for improved performance under load
     - Automatic reconnection with configurable retry policy
     - Robust error handling with detailed logging
-
-    Example:
-        >>> from rehttpx import RedisCacheBackend, RedisCacheOptions
-        >>> from pydantic import SecretStr
-        >>>
-        >>> # Basic usage
-        >>> cache = RedisCacheBackend(
-        ...     RedisCacheOptions(
-        ...         host="localhost",
-        ...         port=6379,
-        ...         password=SecretStr("optional-password"),
-        ...         default_ttl=300
-        ...     )
-        ... )
-        >>>
-        >>> # With connection pooling options
-        >>> pool_cache = RedisCacheBackend(
-        ...     RedisCacheOptions(
-        ...         host="localhost",
-        ...         port=6379,
-        ...         use_connection_pool=True,
-        ...         max_connections=20,
-        ...         min_connections=2,
-        ...         reconnect_attempts=5,
-        ...     )
-        ... )
-        >>>
-        >>> # Basic operations
-        >>> await cache.set("key", b"value", ttl=60)
-        >>> value = await cache.get("key")
     """
 
     def __init__(
-        self, config: RedisCacheOptions, redis_instance: Optional[redis.Redis] = None
+        self,
+        config: RedisCacheBackendConfig,
+        redis_instance: Optional[redis.Redis] = None,
     ):
-        """
-        Initialize the Redis cache backend with configuration.
+        """Initialize the Redis cache backend with configuration.
 
         Args:
             config: Configuration options for the Redis cache including:
@@ -117,8 +86,7 @@ class RedisCacheBackend(CacheBackend):
         self._setup_connection_params()
 
     def _setup_connection_params(self) -> None:
-        """
-        Set up connection parameters based on configuration.
+        """Set up connection parameters based on configuration.
 
         This method prepares the connection parameters for Redis, including
         setting up retry policies and connection pool options if enabled.
@@ -181,8 +149,7 @@ class RedisCacheBackend(CacheBackend):
             )
 
     async def _ensure_connected(self) -> redis.Redis:
-        """
-        Ensure the Redis connection is established and ready.
+        """Ensure the Redis connection is established and ready.
 
         This method implements lazy connection initialization with proper
         concurrency handling. It will establish a connection if one does
@@ -293,8 +260,7 @@ class RedisCacheBackend(CacheBackend):
     async def _execute_with_retry(
         self, operation_name: str, operation_fn, *args, **kwargs
     ):
-        """
-        Execute a Redis operation with automatic retry.
+        """Execute a Redis operation with automatic retry.
 
         This is a helper method to reduce code duplication in the main CRUD methods.
         It handles automatic reconnection, exponential backoff, and proper error handling.
@@ -383,8 +349,7 @@ class RedisCacheBackend(CacheBackend):
         return None
 
     def _prefixed_key(self, key: str) -> str:
-        """
-        Add prefix to key to avoid collisions in shared Redis instances.
+        """Add prefix to key to avoid collisions in shared Redis instances.
 
         Args:
             key: The original cache key
@@ -394,9 +359,23 @@ class RedisCacheBackend(CacheBackend):
         """
         return f"{self._key_prefix}{key}"
 
-    async def get(self, key: str) -> Optional[bytes]:
+    async def initialize(self) -> None:
+        """Initialize the cache backend.
+
+        Tests the connection to Redis to ensure it's working properly.
+        This is useful for early failure detection during application startup.
         """
-        Retrieve an item from the Redis cache by its key.
+        try:
+            # Test the connection by trying to ping the server
+            redis_client = await self._ensure_connected()
+            await redis_client.ping()
+            logger.debug("Redis cache backend initialized successfully")
+        except Exception as e:
+            logger.error(f"Failed to initialize Redis cache backend: {e}")
+            raise
+
+    async def get(self, key: str) -> Optional[bytes]:
+        """Retrieve an item from the Redis cache by its key.
 
         This method connects to Redis if necessary, applies the key prefix,
         and attempts to retrieve the value. Redis errors are caught and logged,
@@ -425,8 +404,7 @@ class RedisCacheBackend(CacheBackend):
         return await self._execute_with_retry("GET", get_operation, prefixed_key)
 
     async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
-        """
-        Store an item in the Redis cache with an expiration time.
+        """Store an item in the Redis cache with an expiration time.
 
         This method connects to Redis if necessary, applies the key prefix,
         and stores the value with the specified TTL. Redis errors are caught
@@ -458,8 +436,7 @@ class RedisCacheBackend(CacheBackend):
             logger.warning(f"Failed to cache item with key: {key}")
 
     async def delete(self, key: str) -> None:
-        """
-        Delete an item from the Redis cache by its key.
+        """Delete an item from the Redis cache by its key.
 
         This method connects to Redis if necessary, applies the key prefix,
         and deletes the key. Redis errors are caught and logged. Automatic
@@ -486,8 +463,7 @@ class RedisCacheBackend(CacheBackend):
             logger.warning(f"Failed to delete item with key: {key}")
 
     async def clear(self) -> None:
-        """
-        Clear all items with our prefix from Redis cache.
+        """Clear all items with our prefix from Redis cache.
 
         This method connects to Redis if necessary and uses the SCAN command
         to find and delete all keys with our prefix. This is safer than using
@@ -542,8 +518,7 @@ class RedisCacheBackend(CacheBackend):
             logger.warning("Failed to clear cache")
 
     async def close(self) -> None:
-        """
-        Close the Redis connection and release all resources.
+        """Close the Redis connection and release all resources.
 
         This method properly closes the Redis connection and connection pool,
         releasing network resources. It is safe to call multiple times and handles

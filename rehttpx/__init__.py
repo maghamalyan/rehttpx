@@ -25,11 +25,10 @@ from .client.request import Request
 from .config import (
     ClientConfig,
     TimeoutConfig,
-    CacheConfig,
     MetricsConfig,
-    MemoryCacheOptions,
-    RedisCacheOptions,
 )
+from .cache.config import CacheConfig
+from .cache.backend.config import RedisCacheBackendConfig, MemoryCacheBackendConfig
 from .circuit_breaker.config import CircuitBreakerConfig
 from .rate_limit.config import RateLimitConfig
 from .retry.config import RetryConfig
@@ -105,7 +104,7 @@ from .metrics import (
 from .metrics.middleware import MetricsMiddleware
 
 # Cache
-from .cache import CacheBackend, MemoryCacheBackend, RedisCacheBackend, CacheMiddleware
+from .cache import CacheBackend, CacheMiddleware
 
 __version__ = "0.1.0"
 
@@ -122,12 +121,12 @@ __all__ = [
     "ClientConfig",
     "TimeoutConfig",
     "RetryConfig",
-    "CacheConfig",
     "RateLimitConfig",
     "CircuitBreakerConfig",
     "MetricsConfig",
-    "MemoryCacheOptions",
-    "RedisCacheOptions",
+    "CacheConfig",
+    "RedisCacheBackendConfig",
+    "MemoryCacheBackendConfig",
     # Auth
     "APIKeyHeaderAuth",
     "BearerAuth",
@@ -178,8 +177,6 @@ __all__ = [
     "MetricsMiddleware",
     # Cache
     "CacheBackend",
-    "MemoryCacheBackend",
-    "RedisCacheBackend",
     "CacheMiddleware",
     # Circuit breaker
     "CircuitBreaker",
