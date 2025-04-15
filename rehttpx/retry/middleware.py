@@ -29,10 +29,10 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
-from ..config import RetryConfig
 from ..errors import HTTPError, RetryLimitExceeded
 from ..metrics import MetricKeys
 from .. import logging as http_logging
+from .config import RetryConfig
 
 logger = logging.getLogger("rehttpx")
 

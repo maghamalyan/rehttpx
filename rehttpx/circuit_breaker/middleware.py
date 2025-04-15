@@ -21,8 +21,8 @@ from typing import Any, Awaitable, Callable, Dict, Optional
 
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
-from ..circuit_breaker.breaker import CircuitBreaker, GlobalCircuitBreakerManager
-from ..config import CircuitBreakerConfig
+from .breaker import CircuitBreaker, GlobalCircuitBreakerManager
+from .config import CircuitBreakerConfig
 from ..errors import CircuitBreakerError, HTTPError, SimpleRequest
 from ..metrics import MetricKeys
 from .. import logging as http_logging

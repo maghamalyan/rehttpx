@@ -26,12 +26,12 @@ from pydantic import ValidationError
 
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
-from ..config import RateLimitConfig
 from ..errors.exceptions import RateLimitError, TokenBucketError
 from ..errors import SimpleRequest
 from ..metrics import MetricKeys
 from ..rate_limit import GlobalRateLimitManager
 from .. import logging as http_logging
+from .config import RateLimitConfig
 
 logger = logging.getLogger("rehttpx")
 

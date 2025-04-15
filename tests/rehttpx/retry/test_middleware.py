@@ -7,7 +7,8 @@ import logging  # Import logging
 
 # Import necessary classes
 from rehttpx.retry.middleware import RetryMiddleware
-from rehttpx.config import RetryConfig, ClientConfig
+from rehttpx.config import ClientConfig
+from rehttpx import RetryConfig
 from rehttpx.client import Response, Request
 from rehttpx.models import RequestMetrics
 from rehttpx.middleware import RequestContext

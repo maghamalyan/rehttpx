@@ -16,7 +16,7 @@ The exceptions are designed to:
 
 from typing import Any, Dict, Optional
 
-from rehttpx.config import RetryConfig
+from rehttpx.retry.config import RetryConfig
 from rehttpx.errors.models import SimpleRequest, SimpleResponse
 
 

@@ -25,14 +25,14 @@ from .client.request import Request
 from .config import (
     ClientConfig,
     TimeoutConfig,
-    RetryConfig,
     CacheConfig,
-    RateLimitConfig,
-    CircuitBreakerConfig,
     MetricsConfig,
     MemoryCacheOptions,
     RedisCacheOptions,
 )
+from .circuit_breaker.config import CircuitBreakerConfig
+from .rate_limit.config import RateLimitConfig
+from .retry.config import RetryConfig
 
 # Auth
 from .auth import APIKeyHeaderAuth, BearerAuth
