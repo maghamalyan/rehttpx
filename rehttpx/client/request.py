@@ -94,58 +94,17 @@ class Request(BaseModel):
     @field_validator("method")
     @classmethod
     def validate_method(cls, value: str) -> str:
-        """Validate and normalize the HTTP method.
-
-        Args:
-            value: The HTTP method to validate
-
-        Returns:
-            Uppercase HTTP method
-
-        Raises:
-            ValueError: If the method is invalid or empty
-        """
+        """Validate and normalize the HTTP method."""
         if not value:
             raise ValueError("HTTP method cannot be empty")
 
         # Convert to uppercase
-        method = value.upper()
-
-        # Check if it's a standard method
-        standard_methods = {
-            "GET",
-            "POST",
-            "PUT",
-            "DELETE",
-            "PATCH",
-            "HEAD",
-            "OPTIONS",
-            "TRACE",
-            "CONNECT",
-        }
-        if method in standard_methods:
-            return method
-
-        # Allow non-standard methods, but log a warning
-        import logging
-
-        logging.getLogger("rehttpx").warning(f"Non-standard HTTP method: {method}")
-        return method
+        return value.upper()
 
     @field_validator("url", mode="before")
     @classmethod
     def validate_url(cls, value):
-        """Convert string URLs to Pydantic HttpUrl objects.
-
-        Args:
-            value: The URL value to validate
-
-        Returns:
-            Validated HttpUrl object
-
-        Raises:
-            ValidationError: If the URL is invalid
-        """
+        """Convert string URLs to Pydantic HttpUrl objects."""
         if isinstance(value, str):
             # Handle empty or invalid URLs gracefully
             if not value:
@@ -156,17 +115,7 @@ class Request(BaseModel):
     @field_validator("headers")
     @classmethod
     def normalize_headers(cls, value: Dict[str, str]) -> Dict[str, str]:
-        """Normalize header names and validate values.
-
-        Args:
-            value: The headers dictionary
-
-        Returns:
-            Normalized headers dictionary
-
-        Raises:
-            ValueError: If any header value is invalid
-        """
+        """Normalize header names and validate values."""
         if not value:
             return {}
 

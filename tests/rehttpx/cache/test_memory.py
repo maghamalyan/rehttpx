@@ -1,6 +1,7 @@
 import asyncio
 import pytest
 import weakref
+import dataclasses
 from unittest.mock import patch
 from pydantic import HttpUrl
 
@@ -335,7 +336,7 @@ async def test_ttl_very_large(mock_time, memory_cache):
 async def test_max_size_edge_cases(memory_cache_config):
     """Test edge cases for max_size."""
     # Test with max_size=1
-    config = memory_cache_config.model_copy(update={"max_size": 1})
+    config = dataclasses.replace(memory_cache_config, max_size=1)
     cache = MemoryCacheBackend(config=config)
 
     # Set an item to fill the cache
@@ -355,7 +356,7 @@ async def test_max_size_edge_cases(memory_cache_config):
 async def test_max_size_zero(memory_cache_config):
     """Test behavior with max_size=0 (special case)."""
     # Create cache with max_size=0
-    config = memory_cache_config.model_copy(update={"max_size": 0})
+    config = dataclasses.replace(memory_cache_config, max_size=0)
     cache = MemoryCacheBackend(config=config)
 
     # Trying to set should still work for the first item (tolerance for edge case)
@@ -505,7 +506,7 @@ async def test_concurrent_set_get(memory_cache_backend):
 async def test_concurrent_set_exceeding_max_size(memory_cache_config):
     """Test concurrent sets that exceed the max cache size."""
     # Create a cache with a small max size for this test
-    config = memory_cache_config.model_copy(update={"max_size": 10})
+    config = dataclasses.replace(memory_cache_config, max_size=10)
     cache = MemoryCacheBackend(config=config)
 
     try:

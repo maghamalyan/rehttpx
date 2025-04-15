@@ -142,7 +142,7 @@ async def test_connection_failure():
         key_prefix="test:",
         default_ttl=60,
         min_connections=0,  # Explicitly set this to avoid MagicMock issues
-        max_reconnect_attempts=1,  # Limit reconnection attempts for faster test
+        reconnect_attempts=1,  # Limit reconnection attempts for faster test
     )
 
     # Setup the mock Redis factory to raise an error

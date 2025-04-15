@@ -100,17 +100,7 @@ class RequestContext(BaseModel):
     @field_validator("request_id")
     @classmethod
     def validate_request_id(cls, value: str) -> str:
-        """Validate the request ID.
-
-        Args:
-            value: The request ID to validate
-
-        Returns:
-            The validated request ID
-
-        Raises:
-            ValueError: If the request ID is invalid
-        """
+        """Validate the request ID."""
         if not value:
             # Generate a new UUID if the request ID is empty
             return str(uuid.uuid4())

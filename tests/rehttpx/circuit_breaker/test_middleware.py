@@ -1,6 +1,7 @@
 import pytest
 import asyncio
 import uuid
+import dataclasses
 from unittest.mock import AsyncMock, MagicMock, patch
 from httpx import URL
 
@@ -78,7 +79,7 @@ def circuit_breaker_middleware(default_cb_config, mock_circuit_breaker):
     """Fixture for CircuitBreakerMiddleware with a mocked manager and breaker."""
     # Patch the GlobalCircuitBreakerManager for the duration of the fixture setup
     # Ensure the config used in this fixture has scope='client'
-    client_scope_config = default_cb_config.model_copy(update={"scope": "client"})
+    client_scope_config = dataclasses.replace(default_cb_config, scope="client")
 
     with patch(
         "rehttpx.circuit_breaker.middleware.GlobalCircuitBreakerManager"
@@ -835,7 +836,7 @@ async def test_middleware_scope_client(
 ):
     """Test middleware uses client scope correctly (default)."""
     # Arrange
-    config = default_cb_config.model_copy(update={"scope": "client"})
+    config = dataclasses.replace(default_cb_config, scope="client")
 
     # Mock the Global Manager
     with patch(
