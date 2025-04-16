@@ -59,11 +59,11 @@ class Response(BaseModel):
         ```
     """
 
-    status_code: int = Field(..., description="HTTP status code", ge=100, lt=600)
+    status_code: int = Field(..., description="HTTP status code")
     headers: Dict[str, str] = Field(
         default_factory=dict, description="HTTP response headers as key-value pairs"
     )
-    content: bytes = Field(..., description="Raw response body as bytes")
+    content: bytes = Field(default=b"", description="Raw response body as bytes")
     encoding: Optional[str] = Field(
         default=None, description="Character encoding of the response"
     )

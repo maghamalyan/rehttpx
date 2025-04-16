@@ -16,8 +16,9 @@ The exceptions are designed to:
 
 from typing import Any, Dict, Optional
 
+from rehttpx.client.request import Request
+from rehttpx.client.response import Response
 from rehttpx.retry.config import RetryConfig
-from rehttpx.errors.models import SimpleRequest, SimpleResponse
 
 
 class HTTPError(Exception):
@@ -43,8 +44,8 @@ class HTTPError(Exception):
         self,
         message: str,
         *,
-        request: Optional[SimpleRequest] = None,
-        response: Optional[SimpleResponse] = None,
+        request: Optional[Request] = None,
+        response: Optional[Response] = None,
         original_error: Optional[Exception] = None,
         details: Optional[Dict[str, Any]] = None,
     ):
@@ -526,16 +527,6 @@ class HttpVersionNotSupportedError(ServerError):
 
     def __init__(self, message: str = "HTTP Version Not Supported", **kwargs):
         super().__init__(message, **kwargs)
-
-
-class CircuitBreakerError(HTTPError):
-    """Circuit breaker is open and prevented the request."""
-
-    def __init__(self, message: str = "Circuit breaker is open", **kwargs):
-        super().__init__(message, **kwargs)
-
-    def is_retryable(self, config: Any) -> bool:
-        return False  # Never retry circuit breaker errors
 
 
 class ValidationError(HTTPError):

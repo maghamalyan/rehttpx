@@ -16,7 +16,6 @@ from rehttpx.middleware import RequestContext, CallableMiddleware
 from rehttpx.client.result import Result
 from rehttpx.metrics import MetricsExporter, MetricsCollector
 from rehttpx.metrics.middleware import MetricsMiddleware
-from rehttpx.circuit_breaker.middleware import CircuitBreakerMiddleware
 from rehttpx.rate_limit.middleware import RateLimitMiddleware
 from rehttpx.retry.middleware import RetryMiddleware
 
@@ -152,18 +151,6 @@ def test_client_init_default_retry_exceptions(default_client_config):
     assert client.config.retry.retry_exceptions == expected_exceptions
 
 
-def test_client_init_default_cb_exceptions(default_client_config):
-    """Test default exceptions are added to CircuitBreakerConfig if missing."""
-    # Ensure CB is enabled but exceptions list is empty
-    default_client_config.circuit_breaker.enabled = True
-    default_client_config.circuit_breaker.failure_exceptions = []
-
-    client = Client(config=default_client_config)
-
-    expected_exceptions = [RequestTimeoutError, HttpConnectionError]
-    assert client.config.circuit_breaker.failure_exceptions == expected_exceptions
-
-
 def test_client_init_inject_httpx_instance(default_client_config, mock_httpx_client):
     """Test initializing the client with a pre-existing httpx instance."""
     client = Client(
@@ -177,7 +164,6 @@ def test_client_get_middleware(default_client_config):
     """Test that get_middleware retrieves the correct middleware instance."""
     # Ensure default middlewares are enabled in the config
     default_client_config.metrics.enabled = True
-    default_client_config.circuit_breaker.enabled = True
     default_client_config.rate_limit.enabled = True
     # Retry is enabled by presence of config.retry
 
@@ -186,9 +172,6 @@ def test_client_get_middleware(default_client_config):
     # Retrieve each middleware and check its type
     metrics_mw = client.get_middleware(MetricsMiddleware)
     assert isinstance(metrics_mw, MetricsMiddleware)
-
-    cb_mw = client.get_middleware(CircuitBreakerMiddleware)
-    assert isinstance(cb_mw, CircuitBreakerMiddleware)
 
     rl_mw = client.get_middleware(RateLimitMiddleware)
     assert isinstance(rl_mw, RateLimitMiddleware)

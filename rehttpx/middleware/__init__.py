@@ -19,9 +19,9 @@ defined by DEFAULT_MIDDLEWARE_CHAIN, which specifies the standard order
 for the built-in middleware components.
 """
 
-from .context import RequestContext
 from .interface import CallableMiddleware, LifecycleMiddleware, Middleware
 from .chain import MiddlewareChain
+from .context import RequestContext
 
 
 __all__ = [

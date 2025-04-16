@@ -33,7 +33,6 @@ from .cache.backend.config import (
     MemoryCacheBackendConfig,
     RedisConnectionConfig,
 )
-from .circuit_breaker.config import CircuitBreakerConfig
 from .rate_limit.config import RateLimitConfig
 from .retry.config import RetryConfig
 
@@ -49,7 +48,6 @@ from .errors import (
     ServerError,
     RequestTimeoutError,
     RateLimitError,
-    CircuitBreakerError,
     CacheError,
     RetryLimitExceeded,
     ErrorHandler,
@@ -87,14 +85,6 @@ from .middleware import (
     MiddlewareChain,
 )
 
-# Circuit breaker
-from .circuit_breaker import (
-    CircuitBreaker,
-    CircuitState,
-    GlobalCircuitBreakerManager,
-    CircuitBreakerMiddleware,
-)
-
 # Rate limiting
 from .rate_limit import TokenBucket, GlobalRateLimitManager, RateLimitMiddleware
 
@@ -126,7 +116,6 @@ __all__ = [
     "TimeoutConfig",
     "RetryConfig",
     "RateLimitConfig",
-    "CircuitBreakerConfig",
     "MetricsConfig",
     "CacheConfig",
     "RedisCacheBackendConfig",
@@ -143,7 +132,6 @@ __all__ = [
     "ServerError",
     "RequestTimeoutError",
     "RateLimitError",
-    "CircuitBreakerError",
     "CacheError",
     "RetryLimitExceeded",
     "ErrorHandler",
@@ -183,11 +171,6 @@ __all__ = [
     # Cache
     "CacheBackend",
     "CacheMiddleware",
-    # Circuit breaker
-    "CircuitBreaker",
-    "CircuitState",
-    "GlobalCircuitBreakerManager",
-    "CircuitBreakerMiddleware",
     # Rate limiting
     "TokenBucket",
     "GlobalRateLimitManager",

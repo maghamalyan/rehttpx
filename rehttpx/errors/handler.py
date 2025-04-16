@@ -83,7 +83,6 @@ from .exceptions import (
     HttpConnectionError,
     # Simplified models for error handling
 )
-from . import SimpleRequest, SimpleResponse
 from ..client.request import Request
 from ..client.response import Response
 
@@ -127,10 +126,7 @@ class ErrorHandler:
             return
 
         # Convert httpx.URL to string for Pydantic validation
-        req = SimpleRequest(method=response.request.method, url=response.request.url)
-        resp = SimpleResponse(
-            status_code=response.status_code, content=response.content
-        )
+        req = response.request
 
         message = f"{response.status_code} {response.reason_phrase} for url: {response.request.url}"
         exception_cls: type[HTTPError] = HTTPError  # Default
@@ -230,7 +226,7 @@ class ErrorHandler:
                 exception_cls = ServerError
 
         # Raise the determined exception instance
-        raise exception_cls(message=message, request=req, response=resp)
+        raise exception_cls(message=message, request=req, response=response)
 
     def handle_exception(self, request: Request, exc: Exception) -> HTTPError:
         """
@@ -248,12 +244,6 @@ class ErrorHandler:
             An instance of the appropriate HTTPError subclass that wraps the
             original exception and provides additional context
         """
-        # Convert httpx.URL to string for SimpleRequest compatibility
-        simple_request = SimpleRequest(
-            method=request.method,
-            url=str(request.url),  # type: ignore[arg-type]
-        )
-
         exception_cls: Type[HTTPError]
         kwargs: Dict[str, Any] = {}  # Initialize kwargs as empty dict
 
@@ -295,5 +285,5 @@ class ErrorHandler:
 
         # Instantiate the specific exception class
         return exception_cls(
-            request=simple_request, original_error=exc, response=None, **kwargs
+            request=request, original_error=exc, response=None, **kwargs
         )

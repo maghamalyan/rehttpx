@@ -11,7 +11,7 @@ from rehttpx.rate_limit import TokenBucket, GlobalRateLimitManager
 from rehttpx.config import ClientConfig
 from rehttpx.models import RequestMetrics
 from rehttpx import RequestContext, Request, RateLimitConfig
-from rehttpx.errors import RateLimitError, SimpleRequest
+from rehttpx.errors import RateLimitError
 from rehttpx.errors.exceptions import TokenBucketError
 
 
@@ -258,11 +258,9 @@ async def test_middleware_client_scope(
 
 @pytest.mark.asyncio
 @patch("rehttpx.rate_limit.bucket.TokenBucket.consume", return_value=0.0)
-@patch("rehttpx.rate_limit.middleware.http_logging")
 @patch("rehttpx.rate_limit.middleware.logger")
 async def test_middleware_no_wait(
     mock_std_log,
-    mock_http_log,
     mock_consume,
     rate_limit_middleware,
     mock_context,
@@ -284,7 +282,6 @@ async def test_middleware_no_wait(
     assert result_context.metrics.was_rate_limited is False  # Rate limit flag is False
 
     # Check that logging functions were NOT called
-    mock_http_log.log_middleware_event.assert_not_called()
     mock_std_log.warning.assert_not_called()
 
     # Verify call_next was called (middleware should continue the chain)
@@ -293,9 +290,7 @@ async def test_middleware_no_wait(
 
 @pytest.mark.asyncio
 @patch("rehttpx.rate_limit.bucket.TokenBucket.consume")
-@patch("rehttpx.rate_limit.middleware.http_logging")
 async def test_middleware_with_wait(
-    mock_http_log,
     mock_consume,
     rate_limit_middleware,
     mock_context,
@@ -330,21 +325,6 @@ async def test_middleware_with_wait(
 
     # Verify the was_rate_limited flag is set to True
     assert result_context.metrics.was_rate_limited is True
-
-    # Construct the expected payload dictionary
-    expected_payload = {
-        "url": mock_context.request.url,
-        "delay": wait_time_sec * 1000,
-        "bucket": mock_consume.call_args[1][
-            "bucket_name"
-        ],  # Bucket name should be in payload
-    }
-    mock_http_log.log_middleware_event.assert_called_once_with(
-        mock_context.request_id,  # First arg is request_id
-        "RateLimitMiddleware",
-        "rate_limit",  # Event name is 'rate_limit'
-        expected_payload,  # Payload is a dict
-    )
 
     # Verify call_next was called (middleware should continue the chain)
     call_next_mock.assert_called_once_with(mock_context)
@@ -632,7 +612,6 @@ async def test_middleware_token_bucket_error_details():
             assert raised_error.bucket_name == "test-bucket"
             assert raised_error.rate == 5.0
             assert raised_error.max_tokens == 5
-            assert isinstance(raised_error.request, SimpleRequest)
             assert raised_error.request.method == request.method
             assert str(raised_error.request.url) == str(
                 request.url
@@ -702,8 +681,6 @@ async def test_token_bucket_error_direct_bucket_consume():
 
             # The error should now have a status code and request set
             assert raised_error.status_code == 429
-            assert isinstance(raised_error.request, SimpleRequest)
-
             # call_next should not be called when an error is raised
             call_next.assert_not_called()
 

@@ -41,8 +41,6 @@ async def test_init_state(collector):
     assert middleware_metrics[MetricKeys.CACHE_MISSES] == 0
     assert middleware_metrics[MetricKeys.CACHE_STORES] == 0
     assert middleware_metrics[MetricKeys.CACHE_ERRORS] == 0
-    assert middleware_metrics[MetricKeys.CIRCUIT_OPENED] == 0
-    assert middleware_metrics[MetricKeys.CIRCUIT_FAILURES] == 0
     assert middleware_metrics[MetricKeys.RATE_LIMITED] == 0
     assert middleware_metrics[MetricKeys.RETRY_ATTEMPTS] == 0
 
@@ -124,8 +122,6 @@ async def test_record_middleware_metric(collector):
     assert middleware_metrics[MetricKeys.CACHE_MISSES] == 0
     assert middleware_metrics[MetricKeys.CACHE_STORES] == 0
     assert middleware_metrics[MetricKeys.CACHE_ERRORS] == 0
-    assert middleware_metrics[MetricKeys.CIRCUIT_OPENED] == 0
-    assert middleware_metrics[MetricKeys.CIRCUIT_FAILURES] == 0
     assert middleware_metrics[MetricKeys.RATE_LIMITED] == 0
 
 
@@ -248,8 +244,6 @@ async def test_reset(collector):
         assert middleware_metrics[MetricKeys.CACHE_MISSES] == 0
         assert middleware_metrics[MetricKeys.CACHE_STORES] == 0
         assert middleware_metrics[MetricKeys.CACHE_ERRORS] == 0
-        assert middleware_metrics[MetricKeys.CIRCUIT_OPENED] == 0
-        assert middleware_metrics[MetricKeys.CIRCUIT_FAILURES] == 0
         assert middleware_metrics[MetricKeys.RATE_LIMITED] == 0
         assert middleware_metrics[MetricKeys.RETRY_ATTEMPTS] == 0
 
@@ -300,8 +294,6 @@ async def test_concurrent_record_request(collector):
         MetricKeys.CACHE_STORES,
         MetricKeys.CACHE_ERRORS,
         MetricKeys.RATE_LIMITED,
-        MetricKeys.CIRCUIT_OPENED,
-        MetricKeys.CIRCUIT_FAILURES,
     ]
 
     tasks = []

@@ -1,12 +1,16 @@
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, TYPE_CHECKING
 
 from pydantic import BaseModel, Field, field_validator
 
-from ..client import Request, Response
+from ..client.request import Request
+from ..client.response import Response
 from ..models import RequestMetrics
 from ..metrics import MetricsCollector
+
+if TYPE_CHECKING:
+    from ..client.client import Client
 
 
 class RequestContext(BaseModel):
@@ -60,6 +64,11 @@ class RequestContext(BaseModel):
         ```
     """
 
+    client: Optional["Client"] = None  # todo:
+    client_id: str = Field(
+        default_factory=lambda: str(uuid.uuid4()),
+        description="Unique identifier for this request",
+    )  # todo:
     request_id: str = Field(
         default_factory=lambda: str(uuid.uuid4()),
         description="Unique identifier for this request",
@@ -90,7 +99,7 @@ class RequestContext(BaseModel):
     error: Optional[Exception] = Field(
         default=None,
         description="Exception object (populated if an error occurs during processing)",
-    )
+    )  # only set and handle at very end in the client
     metrics_collector: Optional[MetricsCollector] = Field(
         default=None, description="Optional metrics collector for recording metrics"
     )

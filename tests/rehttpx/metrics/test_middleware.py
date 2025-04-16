@@ -308,7 +308,6 @@ async def test_metrics_context_population(metrics_config, real_context):
         # Record middleware events to test context synchronization
         await collector.record_middleware_metric(MetricKeys.RETRY_ATTEMPTS, 2)
         await collector.record_middleware_metric(MetricKeys.CACHE_HITS)
-        await collector.record_middleware_metric(MetricKeys.CIRCUIT_OPENED)
 
         # Add response
         mock_resp = MagicMock(spec=Response)
@@ -325,7 +324,6 @@ async def test_metrics_context_population(metrics_config, real_context):
     # Verify context metrics were populated correctly
     assert result_context.metrics.retry_attempts == 2
     assert result_context.metrics.was_cached is True
-    assert result_context.metrics.circuit_breaker_opened is True
     assert result_context.metrics.total_duration_ms > 0
 
     # Verify call_next was called

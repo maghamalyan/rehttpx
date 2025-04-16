@@ -10,9 +10,9 @@ import logging
 from pickle import loads, dumps
 from typing import Any, Awaitable, Callable, Dict
 
+import rehttpx.middleware.logging
 from ..middleware.context import RequestContext
 from ..metrics import MetricKeys
-from .. import logging as http_logging
 from .config import CacheConfig
 
 logger = logging.getLogger("rehttpx")
@@ -106,7 +106,7 @@ class CacheMiddleware:
             context.metrics.was_cached = True
 
             # Log cache hit
-            http_logging.log_middleware_event(
+            rehttpx.middleware.logging.log_middleware_event(
                 context.request_id,
                 "CacheMiddleware",
                 "cache_hit",
@@ -129,7 +129,7 @@ class CacheMiddleware:
 
         else:
             # Log cache miss
-            http_logging.log_middleware_event(
+            rehttpx.middleware.logging.log_middleware_event(
                 context.request_id,
                 "CacheMiddleware",
                 "cache_miss",

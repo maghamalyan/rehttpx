@@ -22,15 +22,12 @@ limits per target host.
 import logging
 from typing import Any, Awaitable, Callable, Dict
 
-from pydantic import ValidationError
-
+import rehttpx.middleware.logging
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
 from ..errors.exceptions import RateLimitError, TokenBucketError
-from ..errors import SimpleRequest
 from ..metrics import MetricKeys
 from ..rate_limit import GlobalRateLimitManager
-from .. import logging as http_logging
 from .config import RateLimitConfig
 
 logger = logging.getLogger("rehttpx")
@@ -116,7 +113,7 @@ class RateLimitMiddleware(LifecycleMiddleware):
                 wait_ms = wait_time * 1000
 
                 # Log rate limiting
-                http_logging.log_middleware_event(
+                rehttpx.middleware.logging.log_middleware_event(
                     context.request_id,
                     "RateLimitMiddleware",
                     "rate_limit",
@@ -141,16 +138,9 @@ class RateLimitMiddleware(LifecycleMiddleware):
             logger.warning(
                 f"[{context.request_id}] Token bucket rate limit exceeded: {e.bucket_name}, wait_time={e.wait_time}s"
             )
-            # Add request info to the exception for potential later use/logging
-            try:
-                e.request = SimpleRequest(
-                    method=context.request.method, url=context.request.url
-                )
-            except ValidationError as ve:
-                logger.error(
-                    f"[{context.request_id}] Failed to create SimpleRequest for error details: {ve} (URL: {context.request.url})"
-                )
-                e.request = None  # Avoid failing entirely if URL is somehow invalid
+            e.request = (
+                context.request
+            )  # Avoid failing entirely if URL is somehow invalid
 
             # Set status code before assigning to context
             e.status_code = 429
@@ -164,12 +154,9 @@ class RateLimitMiddleware(LifecycleMiddleware):
 
         except ValueError as e:
             # Token request exceeds maximum, set rate limit error
-            simple_request = SimpleRequest(
-                method=context.request.method, url=context.request.url
-            )
             error = RateLimitError(
                 message=f"Rate limit exceeded: {str(e)}",
-                request=simple_request,
+                request=context.request,
                 details={"bucket_name": bucket_name},
             )
             context.error = error

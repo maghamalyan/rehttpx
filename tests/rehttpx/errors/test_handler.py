@@ -46,7 +46,6 @@ from rehttpx.errors.exceptions import (
     HttpConnectionError,
     # Simplified models for error handling
 )
-from rehttpx.errors import SimpleRequest, SimpleResponse
 from rehttpx.client import Response, Request
 
 # --- Fixtures ---
@@ -111,16 +110,7 @@ def test_handle_response(error_handler, status_code, expected_exception_type):
     request = Request(method="GET", url="http://example.com")
 
     # For valid status codes, use the Response model
-    if 100 <= status_code < 600:
-        response = Response(status_code=status_code, content=b"data", request=request)
-    else:
-        # For status codes outside the valid range, use SimpleResponse
-        response = SimpleResponse(
-            status_code=status_code,
-            headers={},
-            content=b"data",
-            request=SimpleRequest(url=str(request.url), method=request.method),
-        )
+    response = Response(status_code=status_code, content=b"data", request=request)
 
     if expected_exception_type is None:
         # Assert no exception is raised for success codes
@@ -130,13 +120,10 @@ def test_handle_response(error_handler, status_code, expected_exception_type):
         with pytest.raises(expected_exception_type) as excinfo:
             error_handler.handle_response(response)
 
-        # Check properties of the raised exception
-        assert isinstance(excinfo.value.request, SimpleRequest)
         # Compare string representations, stripping trailing '/' for consistency
         assert str(excinfo.value.request.url).rstrip("/") == str(request.url).rstrip(
             "/"
         )
-        assert isinstance(excinfo.value.response, SimpleResponse)
         assert excinfo.value.response.status_code == status_code
         # Check if the default message is present (optional, but good practice)
         assert isinstance(excinfo.value.message, str)
@@ -201,5 +188,4 @@ def test_handle_exception(
         # For specific types, check if the default message part matches
         assert expected_message_part in result.message
 
-    assert isinstance(result.request, SimpleRequest)
     assert result.original_error == original_exception

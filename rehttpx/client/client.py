@@ -23,7 +23,13 @@ from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Union
 import httpx
 from pydantic import BaseModel, HttpUrl
 from urllib.parse import urljoin
-from ..middleware import MiddlewareChain, Middleware, RequestContext
+
+from ..errors.logging import log_http_error
+from .logging import log_http_response, log_request_complete, log_request_error
+from ..logging import _mask_sensitive_values, DEFAULT_SENSITIVE_HEADERS
+from ..middleware.interface import Middleware
+from ..middleware.chain import MiddlewareChain
+from ..middleware.context import RequestContext
 from ..config import ClientConfig, TimeoutConfig
 from ..errors import (
     HttpConnectionError,
@@ -32,17 +38,14 @@ from ..errors import (
     RequestTimeoutError,
     ValidationError,
 )
-from ..errors.models import SimpleRequest, SimpleResponse
 from ..metrics import MetricsCollector, MetricsExporter
 from ..cache.middleware import CacheMiddleware
 from ..metrics.middleware import MetricsMiddleware
-from ..circuit_breaker.middleware import CircuitBreakerMiddleware
 from ..rate_limit.middleware import RateLimitMiddleware
 from ..retry.middleware import RetryMiddleware
 from .request import Request
 from .response import Response
 from .result import Result
-from .. import logging as http_logging
 
 logger = logging.getLogger("rehttpx")
 
@@ -58,7 +61,7 @@ class Client:
     The main asynchronous HTTP client class for making HTTP requests.
 
     Client is a flexible, middleware-based HTTP client built on top of httpx
-    that provides advanced features like caching, rate limiting, circuit breaking,
+    that provides advanced features like caching, rate limiting,
     automatic retries, and metrics collection. It handles the entire request/response
     lifecycle with comprehensive error handling and response parsing capabilities.
 
@@ -158,13 +161,6 @@ class Client:
         # Configure retry exceptions
         if self.config.retry and not self.config.retry.retry_exceptions:
             self.config.retry.retry_exceptions = default_exceptions
-
-        # Configure circuit breaker exceptions
-        if (
-            self.config.circuit_breaker
-            and not self.config.circuit_breaker.failure_exceptions
-        ):
-            self.config.circuit_breaker.failure_exceptions = default_exceptions
 
     def _build_middleware_chain(
         self, override_middlewares: Optional[List[Middleware]]
@@ -673,8 +669,6 @@ class Client:
 
         # Log headers with sensitive data masked
         if logger.isEnabledFor(logging.DEBUG) and kwargs.get("headers"):
-            from ..logging import _mask_sensitive_values, DEFAULT_SENSITIVE_HEADERS
-
             masked_headers = _mask_sensitive_values(
                 kwargs.get("headers", {}), DEFAULT_SENSITIVE_HEADERS
             )
@@ -682,8 +676,7 @@ class Client:
 
         # Create RequestContext
         context = RequestContext(
-            request=request,
-            config=self.config,
+            request=request, config=self.config, client_id=self._client_id, client=self
         )
 
         # Store raise_for_status setting
@@ -833,7 +826,9 @@ class Client:
             )
 
             # Log response and check for errors
-            http_logging.log_http_response(context, context.response)
+            log_http_response(
+                context.request_id, context.error, context.metrics, context.response
+            )
 
             # Check for error status codes
             if not context.response.is_success:
@@ -862,7 +857,9 @@ class Client:
                 f"[{context.request_id}] Handling httpx error: {type(e).__name__}: {str(e)}"
             )
             context.error = self.error_handler.handle_exception(context.request, e)
-            http_logging.log_http_error(context, context.error, type(e).__name__)
+            log_http_error(
+                context.request_id, context.request, context.error, type(e).__name__
+            )
 
         except Exception as e:
             # Log unexpected errors
@@ -914,7 +911,7 @@ class Client:
             error_type: The type of error.
         """
         context.error = error
-        http_logging.log_http_error(context, error, error_type)
+        log_http_error(context.request_id, context.request, error, error_type)
 
     def _handle_unexpected_error(
         self, context: RequestContext, error: Exception
@@ -926,15 +923,14 @@ class Client:
             context: The request context.
             error: The unexpected error.
         """
-        simple_request = SimpleRequest(
-            method=context.request.method, url=context.request.url
-        )
         context.error = HTTPError(
             message=f"Unexpected error during request execution: {error}",
-            request=simple_request,
+            request=context.request,
             original_error=error,
         )
-        http_logging.log_http_error(context, context.error, "UnexpectedRequestError")
+        log_http_error(
+            context.request_id, context.request, context.error, "UnexpectedRequestError"
+        )
 
     def _convert_httpx_history(
         self, httpx_history: List[httpx.Response]
@@ -1057,7 +1053,7 @@ class Client:
             )
 
             # Log the full error through the logging module
-            http_logging.log_request_error(
+            log_request_error(
                 context.request_id,
                 context.request.url_str,
                 "ValidationError",
@@ -1101,17 +1097,6 @@ class Client:
         Returns:
             ValidationError instance with enhanced details.
         """
-        simple_request = SimpleRequest(
-            method=context.request.method, url=context.request.url
-        )
-        simple_response = None
-
-        if context.response:
-            simple_response = SimpleResponse(
-                status_code=context.response.status_code,
-                content=context.response.content,
-            )
-
         # Create a detailed error message that includes specifics about the validation failure
         base_message = f"Failed to parse response into {response_model.__name__}"
 
@@ -1177,8 +1162,8 @@ class Client:
         # Create the validation error with detailed info
         return ValidationError(
             message=base_message,
-            request=simple_request,
-            response=simple_response,
+            request=context.request,
+            response=context.response,
             original_error=original_error,
             details=validation_details,
         )
@@ -1210,7 +1195,7 @@ class Client:
 
         # Only log the completion, don't interact with metrics collector here
         # to avoid potential deadlocks with MetricsMiddleware
-        http_logging.log_request_complete(
+        log_request_complete(
             context.request_id,
             context.request.method,
             str(context.request.url),
@@ -1698,7 +1683,6 @@ class _MiddlewareFactory:
 
         # 2. Add optional middleware based on configuration
         self._add_if_enabled(middleware_chain, self._create_cache_middleware)
-        self._add_if_enabled(middleware_chain, self._create_circuit_breaker_middleware)
         self._add_if_enabled(middleware_chain, self._create_rate_limit_middleware)
         self._add_if_enabled(middleware_chain, self._create_retry_middleware)
 
@@ -1748,22 +1732,6 @@ class _MiddlewareFactory:
 
         return CacheMiddleware(config=self.config.cache)
 
-    def _create_circuit_breaker_middleware(self) -> Optional[CircuitBreakerMiddleware]:
-        """
-        Create circuit breaker middleware if enabled in configuration.
-
-        Returns:
-            CircuitBreakerMiddleware instance or None if disabled.
-        """
-        if not (self.config.circuit_breaker and self.config.circuit_breaker.enabled):
-            return None
-
-        logger.info("Circuit breaker middleware enabled")
-        return CircuitBreakerMiddleware(
-            config=self.config.circuit_breaker,
-            client_id=self.client_id,
-        )
-
     def _create_rate_limit_middleware(self) -> Optional[RateLimitMiddleware]:
         """
         Create rate limit middleware if enabled in configuration.
@@ -1798,3 +1766,6 @@ class _MiddlewareFactory:
         return RetryMiddleware(
             config=self.config.retry,
         )
+
+
+RequestContext.model_rebuild()

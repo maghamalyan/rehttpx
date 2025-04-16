@@ -16,9 +16,7 @@ from rehttpx.errors import (
     HTTPError,
     RequestTimeoutError,
     RetryLimitExceeded,
-    SimpleResponse,
-    HttpConnectionError,  # Import HttpConnectionError
-    SimpleRequest,
+    HttpConnectionError,
 )
 from rehttpx.metrics import MetricsCollector
 from pydantic import HttpUrl
@@ -129,8 +127,8 @@ def call_next_error(error=None):
     if error is None:
         error = HTTPError(
             message="Server Error",
-            response=SimpleResponse(status_code=500),
-            request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+            response=Response(status_code=500),
+            request=Request(method="GET", url=HttpUrl("http://test.com")),
         )
 
     async def _call_next(context):
@@ -148,8 +146,11 @@ def call_next_error(error=None):
         (
             HTTPError(
                 message="Server Error",
-                response=SimpleResponse(status_code=500),
-                request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+                response=Response(
+                    status_code=500,
+                    request=Request(method="GET", url=HttpUrl("http://test.com")),
+                ),
+                request=Request(method="GET", url=HttpUrl("http://test.com")),
             ),
             "GET",
             True,
@@ -157,8 +158,11 @@ def call_next_error(error=None):
         (
             HTTPError(
                 message="Server Error",
-                response=SimpleResponse(status_code=503),
-                request=SimpleRequest(method="POST", url=HttpUrl("http://test.com")),
+                response=Response(
+                    status_code=503,
+                    request=Request(method="POST", url=HttpUrl("http://test.com")),
+                ),
+                request=Request(method="POST", url=HttpUrl("http://test.com")),
             ),
             "POST",
             False,
@@ -166,8 +170,11 @@ def call_next_error(error=None):
         (
             HTTPError(
                 message="Client Error",
-                response=SimpleResponse(status_code=400),
-                request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+                response=Response(
+                    status_code=400,
+                    request=Request(method="GET", url=HttpUrl("http://test.com")),
+                ),
+                request=Request(method="GET", url=HttpUrl("http://test.com")),
             ),
             "GET",
             False,
@@ -182,7 +189,7 @@ def call_next_error(error=None):
         (
             HTTPError(
                 message="Server Error",
-                request=SimpleRequest(method="DELETE", url=HttpUrl("http://test.com")),
+                request=Request(method="DELETE", url=HttpUrl("http://test.com")),
             ),
             "DELETE",
             False,
@@ -352,8 +359,11 @@ async def test_max_retries_reached(retry_middleware, mock_request, retry_config)
     # Arrange - create a retryable error
     retryable_error = HTTPError(
         message="Server Error",
-        response=SimpleResponse(status_code=500),
-        request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+        response=Response(
+            status_code=500,
+            request=Request(method="GET", url=HttpUrl("http://test.com")),
+        ),
+        request=Request(method="GET", url=HttpUrl("http://test.com")),
     )
 
     # Create context with retry count already at max
@@ -442,8 +452,11 @@ async def test_successful_retry(
             first_attempt = False
             raise HTTPError(
                 message="Server Error",
-                response=SimpleResponse(status_code=500),
-                request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+                response=Response(
+                    status_code=500,
+                    request=Request(method="GET", url=HttpUrl("http://test.com")),
+                ),
+                request=Request(method="GET", url=HttpUrl("http://test.com")),
             )
         # Second attempt succeeds
         return ctx
@@ -485,8 +498,12 @@ async def test_retry_with_retry_after(
     # Will fail with 429 Too Many Requests and Retry-After header
     retryable_error = HTTPError(
         message="Too Many Requests",
-        response=SimpleResponse(status_code=429, headers={"Retry-After": "10"}),
-        request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+        response=Response(
+            status_code=429,
+            headers={"Retry-After": "10"},
+            request=Request(method="GET", url=HttpUrl("http://test.com")),
+        ),
+        request=Request(method="GET", url=HttpUrl("http://test.com")),
     )
 
     # First call raises, second succeeds
@@ -542,8 +559,11 @@ async def test_timeout_adjustment(mock_sleep, retry_middleware, mock_request):
     # Error that will trigger retry
     retryable_error = HTTPError(
         message="Server Error",
-        response=SimpleResponse(status_code=500),
-        request=SimpleRequest(method="GET", url=HttpUrl("http://test.com")),
+        response=Response(
+            status_code=500,
+            request=Request(method="GET", url=HttpUrl("http://test.com")),
+        ),
+        request=Request(method="GET", url=HttpUrl("http://test.com")),
     )
 
     # First call raises, second succeeds

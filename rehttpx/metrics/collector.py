@@ -22,14 +22,9 @@ class MetricKeys:
     # Rate limit middleware metrics
     RATE_LIMITED = "rate_limited"
 
-    # Circuit breaker middleware metrics
-    CIRCUIT_OPENED = "circuit_opened"
-    CIRCUIT_FAILURES = "circuit_breaker_failures"
-
     # Metrics for per-request tracking
     WAS_CACHED = "was_cached"
     WAS_RATE_LIMITED = "was_rate_limited"
-    CIRCUIT_BREAKER_OPENED = "circuit_breaker_opened"
     REDIRECT_COUNT = "redirect_count"
 
 
@@ -97,8 +92,6 @@ class MetricsCollector:
             MetricKeys.CACHE_STORES: 0,
             MetricKeys.CACHE_ERRORS: 0,
             MetricKeys.RATE_LIMITED: 0,
-            MetricKeys.CIRCUIT_OPENED: 0,
-            MetricKeys.CIRCUIT_FAILURES: 0,
         }
 
         # Current request metrics - Used to sync back to request context
@@ -107,7 +100,6 @@ class MetricsCollector:
             MetricKeys.REDIRECT_COUNT: 0,
             MetricKeys.WAS_CACHED: False,
             MetricKeys.WAS_RATE_LIMITED: False,
-            MetricKeys.CIRCUIT_BREAKER_OPENED: False,
         }
 
         # Request counter
@@ -240,9 +232,6 @@ class MetricsCollector:
                 self._current_request_metrics[MetricKeys.WAS_CACHED] = True
             elif name == MetricKeys.RATE_LIMITED:
                 self._current_request_metrics[MetricKeys.WAS_RATE_LIMITED] = True
-            elif name == MetricKeys.CIRCUIT_OPENED:
-                self._current_request_metrics[MetricKeys.CIRCUIT_BREAKER_OPENED] = True
-
             # Record middleware event in time-series data
             self._time_series["middleware"].append(
                 (
@@ -455,7 +444,6 @@ class MetricsCollector:
                 MetricKeys.REDIRECT_COUNT: 0,
                 MetricKeys.WAS_CACHED: False,
                 MetricKeys.WAS_RATE_LIMITED: False,
-                MetricKeys.CIRCUIT_BREAKER_OPENED: False,
             }
 
             # Clear time-series data
@@ -479,7 +467,6 @@ class MetricsCollector:
                 MetricKeys.REDIRECT_COUNT: 0,
                 MetricKeys.WAS_CACHED: False,
                 MetricKeys.WAS_RATE_LIMITED: False,
-                MetricKeys.CIRCUIT_BREAKER_OPENED: False,
             }
 
     async def get_trends(

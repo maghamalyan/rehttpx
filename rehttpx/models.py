@@ -34,7 +34,6 @@ class RequestMetrics(BaseModel):
         redirect_count: Number of redirects followed during this request
         was_cached: Whether the response was served from cache
         was_rate_limited: Whether the request was affected by rate limiting
-        circuit_breaker_opened: Whether a circuit breaker prevented the request
 
     Examples:
         Basic usage to track request duration:
@@ -90,7 +89,4 @@ class RequestMetrics(BaseModel):
     )
     was_rate_limited: bool = Field(
         default=False, description="Whether the request was affected by rate limiting"
-    )
-    circuit_breaker_opened: bool = Field(
-        default=False, description="Whether a circuit breaker prevented the request"
     )

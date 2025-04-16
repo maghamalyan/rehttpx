@@ -92,7 +92,6 @@ class MetricsMiddleware(LifecycleMiddleware):
                 "redirect_count": 0,
                 "was_cached": False,
                 "was_rate_limited": False,
-                "circuit_breaker_opened": False,
             }
 
         # Call the next middleware
@@ -137,11 +136,6 @@ class MetricsMiddleware(LifecycleMiddleware):
                 context.metrics.was_rate_limited = (
                     self.metrics_collector._current_request_metrics["was_rate_limited"]
                 )
-                context.metrics.circuit_breaker_opened = (
-                    self.metrics_collector._current_request_metrics[
-                        "circuit_breaker_opened"
-                    ]
-                )
 
         except Exception as e:
             # Store error in context
@@ -176,11 +170,6 @@ class MetricsMiddleware(LifecycleMiddleware):
                 )
                 context.metrics.was_rate_limited = (
                     self.metrics_collector._current_request_metrics["was_rate_limited"]
-                )
-                context.metrics.circuit_breaker_opened = (
-                    self.metrics_collector._current_request_metrics[
-                        "circuit_breaker_opened"
-                    ]
                 )
 
             # Re-raise the error

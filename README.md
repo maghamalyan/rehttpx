@@ -119,13 +119,6 @@ async def get_weather(city: str, api_key: str):
             default_ttl=300,  # Cache responses for 5 minutes
             backend={"backend_type": "memory", "max_size": 100},
         ),
-
-        # Circuit breaker to prevent cascading failures
-        circuit_breaker=CircuitBreakerConfig(
-            enabled=True,
-            failure_threshold=5,
-            recovery_timeout=30.0,
-        ),
     )
 
     async with AsyncHTTPClient(config) as client:
@@ -204,14 +197,6 @@ config = ClientConfig(
         enabled=True,
         default_ttl=300,  # Cache responses for 5 minutes by default
         backend={"backend_type": "memory", "max_size": 100}  # Or use RedisCacheOptions
-    ),
-
-    # Circuit Breaker
-    circuit_breaker=CircuitBreakerConfig(
-        enabled=True,
-        failure_threshold=5,  # Open after 5 consecutive failures
-        recovery_timeout=30.0,  # Attempt recovery after 30s
-        # expected_exception_filter=lambda e: isinstance(e, (NotFoundError)) # Don't count specific errors as failures
     ),
 
     # TLS Configuration

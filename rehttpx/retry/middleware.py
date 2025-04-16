@@ -27,11 +27,11 @@ import random
 import time
 from typing import Any, Awaitable, Callable, Dict, Optional
 
+import rehttpx.middleware.logging
 from ..middleware.interface import LifecycleMiddleware
 from ..middleware.context import RequestContext
 from ..errors import HTTPError, RetryLimitExceeded
 from ..metrics import MetricKeys
-from .. import logging as http_logging
 from .config import RetryConfig
 
 logger = logging.getLogger("rehttpx")
@@ -155,7 +155,7 @@ class RetryMiddleware(LifecycleMiddleware):
                 self._adjust_timeout_for_retry(context, retry_count)
 
                 # Log retry attempt
-                http_logging.log_middleware_event(
+                rehttpx.middleware.logging.log_middleware_event(
                     context.request_id,
                     "RetryMiddleware",
                     "retry",

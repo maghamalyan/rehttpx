@@ -71,7 +71,6 @@ from .exceptions import (
     GatewayTimeoutError,
     HttpVersionNotSupportedError,
     # Middleware specific errors
-    CircuitBreakerError,
     CacheError,
     # Other errors
     ValidationError,
@@ -80,14 +79,11 @@ from .exceptions import (
     TooManyRedirects,
     # Model classes for error handling
 )
-from .models import SimpleRequest, SimpleResponse
 from .handler import ErrorHandler
 
 __all__ = [
     # Error handler
     "ErrorHandler",
-    "SimpleResponse",
-    "SimpleRequest",
     # Base exception classes
     "HTTPError",
     "NetworkError",
@@ -143,7 +139,6 @@ __all__ = [
     "GatewayTimeoutError",
     "HttpVersionNotSupportedError",
     # Middleware specific errors
-    "CircuitBreakerError",
     "CacheError",
     # Other errors
     "ValidationError",

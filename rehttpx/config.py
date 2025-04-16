@@ -23,7 +23,6 @@ from rehttpx.cache.config import CacheConfig
 from rehttpx.cache.backend import MemoryCacheBackendConfig
 from rehttpx.retry.config import RetryConfig
 from rehttpx.rate_limit.config import RateLimitConfig
-from rehttpx.circuit_breaker.config import CircuitBreakerConfig
 
 
 @dataclass
@@ -518,6 +517,7 @@ class ConnectionConfig:
             raise ValueError(f"retries must be non-negative, got {self.retries}")
 
 
+# todo eliminate
 @dataclass
 class MetricsConfig:
     """
@@ -636,10 +636,6 @@ class ClientConfig:
             Default: RateLimitConfig()
             Note: Controls client-side rate limiting. Set to None to disable rate limiting completely.
 
-        circuit_breaker: Configuration for circuit breaker middleware.
-            Default: CircuitBreakerConfig()
-            Note: Controls circuit breaker behavior. Set to None to disable circuit breaking completely.
-
         metrics: Configuration for metrics collection.
             Default: MetricsConfig()
             Note: Controls metrics collection. Cannot be disabled completely, but can be
@@ -725,11 +721,6 @@ class ClientConfig:
                 calls_per_second=5.0,
                 scope="host"
             ),
-            # Configure circuit breaker
-            circuit_breaker=CircuitBreakerConfig(
-                failure_threshold=5,
-                recovery_timeout=30.0
-            )
         )
         ```
 
@@ -741,7 +732,6 @@ class ClientConfig:
             retry=None,    # Disable retry middleware
             cache=None,    # Disable cache middleware
             rate_limit=RateLimitConfig(enabled=False),
-            circuit_breaker=CircuitBreakerConfig(enabled=False),
             metrics=MetricsConfig(enabled=False)
         )
         ```
@@ -764,7 +754,6 @@ class ClientConfig:
     )
     auth: Optional[httpx.Auth] = field(default=None)
     rate_limit: Optional[Any] = field(default=None)  # Will be set in post_init
-    circuit_breaker: Optional[Any] = field(default=None)  # Will be set in post_init
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     follow_redirects: bool = field(default=True)
     max_redirects: int = field(default=10)
@@ -802,5 +791,3 @@ class ClientConfig:
             self.retry = RetryConfig()
         if self.rate_limit is None:
             self.rate_limit = RateLimitConfig()
-        if self.circuit_breaker is None:
-            self.circuit_breaker = CircuitBreakerConfig()
