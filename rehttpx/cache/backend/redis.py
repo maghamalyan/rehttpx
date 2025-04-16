@@ -47,35 +47,31 @@ class RedisCacheBackend:
 
     def __init__(
         self,
-        config: RedisCacheBackendConfig,
-        redis_instance: Optional[redis.Redis] = None,
+        config: Optional[RedisCacheBackendConfig] = None,
     ):
         """Initialize the Redis cache backend with configuration.
 
         Args:
             config: Configuration options for the Redis cache including:
-                   - host: Redis server hostname
-                   - port: Redis server port
-                   - db: Redis database number
-                   - password: Optional Redis server password
+                   - connection: Either a RedisConnectionConfig object or a Redis client instance
                    - key_prefix: Prefix for all cache keys
                    - default_ttl: Default time-to-live in seconds
-                   - connection_timeout: Connection timeout in seconds
-                   - socket_keepalive: Whether to use socket keepalive
-                   - use_connection_pool: Whether to use a connection pool
-                   - max_connections: Maximum number of connections in the pool
-                   - min_connections: Minimum number of connections in the pool
-                   - max_connection_age: Maximum age of connections before recycling
                    - retry_on_timeout: Whether to retry operations when a timeout occurs
                    - reconnect_attempts: Maximum number of reconnection attempts
                    - reconnect_delay: Delay between reconnection attempts in seconds
-            redis_instance: Optional pre-configured Redis client instance. If provided,
-                           it will be used directly instead of creating a new connection.
         """
+        if not config:
+            config = RedisCacheBackendConfig()
         self._config = config
         self._default_ttl = config.default_ttl
         self._key_prefix = config.key_prefix
-        self._redis: Optional[redis.Redis] = redis_instance
+        self._redis: Optional[redis.Redis]
+
+        if isinstance(config.connection, redis.Redis):
+            self._redis = config.connection
+        else:
+            self._redis = None
+
         self._pool: Optional[ConnectionPool] = None
         self._retry: Optional[Retry] = None
         self._connect_lock = asyncio.Lock()
@@ -83,7 +79,8 @@ class RedisCacheBackend:
         self._last_connect_error: Optional[Exception] = None
 
         # We'll set up connection parameters but connect lazily on first use
-        self._setup_connection_params()
+        if self._redis is None:
+            self._setup_connection_params()
 
     def _setup_connection_params(self) -> None:
         """Set up connection parameters based on configuration.
@@ -93,60 +90,56 @@ class RedisCacheBackend:
         """
         # Basic connection parameters
         redis_kwargs: dict[str, Any] = {}
+        conn_config = self._config.connection
 
-        # Connection timeout
-        if self._config.connection_timeout:
-            redis_kwargs["socket_connect_timeout"] = self._config.connection_timeout
+        # Extract connection parameters safely
+        try:
+            # Connection timeout
+            if conn_config.socket_connect_timeout:
+                redis_kwargs["socket_connect_timeout"] = (
+                    conn_config.socket_connect_timeout
+                )
 
-        # Socket keepalive
-        if self._config.socket_keepalive:
-            redis_kwargs["socket_keepalive"] = True
+            # Socket keepalive
+            if conn_config.socket_keepalive:
+                redis_kwargs["socket_keepalive"] = True
 
-        # Retry policy
-        if self._config.retry_on_timeout:
-            self._retry = Retry(
-                retries=self._config.reconnect_attempts,
-                backoff=EqualJitterBackoff(base=self._config.reconnect_delay),
-            )
-            redis_kwargs["retry"] = self._retry
+            # Retry policy
+            if self._config.retry_on_timeout:
+                self._retry = Retry(
+                    retries=self._config.reconnect_attempts,
+                    backoff=EqualJitterBackoff(base=self._config.reconnect_delay),
+                )
+                redis_kwargs["retry"] = self._retry
 
-        # Common parameters regardless of whether we use pooling
-        self._connection_params = {
-            "host": self._config.host,
-            "port": self._config.port,
-            "db": self._config.db,
-            "password": self._config.password.get_secret_value()
-            if self._config.password
-            else None,
-            "decode_responses": False,  # We want bytes, not strings
-            **redis_kwargs,
-        }
-
-        # Create connection pool if enabled
-        if self._config.use_connection_pool:
-            pool_kwargs = {
-                "max_connections": self._config.max_connections,
-                "encoding": "utf-8",
+            # Common parameters regardless of whether we use pooling
+            self._connection_params = {
+                "host": conn_config.host,
+                "port": conn_config.port,
+                "db": conn_config.db,
+                "password": conn_config.password.get_secret_value()
+                if hasattr(conn_config, "password") and conn_config.password
+                else None,
+                "decode_responses": False,  # We want bytes, not strings
+                **redis_kwargs,
             }
 
-            # Redis python client might not support min_connections in all versions
-            # so we'll only include it if it's supported in the connection pool
-            if self._config.min_connections > 0:
-                # For now, we'll skip this as it's causing compatibility issues
-                # pool_kwargs["min_connections"] = self._config.min_connections
-                pass
-
-            # Add max_connection_age if specified
-            if self._config.max_connection_age is not None:
-                pool_kwargs["max_connection_age"] = self._config.max_connection_age
+            # Create connection pool
+            pool_kwargs = {
+                "max_connections": conn_config.max_connections,
+                "encoding": "utf-8",
+            }
 
             # Create the connection pool
             self._pool = ConnectionPool(**self._connection_params, **pool_kwargs)  # type: ignore[arg-type]
 
             logger.debug(
-                f"Configured Redis connection pool with max={self._config.max_connections}, "
-                f"min={self._config.min_connections} connections"
+                f"Configured Redis connection pool with max={pool_kwargs['max_connections']} connections"
             )
+        except AttributeError as e:
+            # Log detailed error for debugging connection issues
+            logger.error(f"Error accessing connection config attribute: {e}")
+            raise ConnectionError(f"Invalid Redis connection configuration: {e}") from e
 
     async def _ensure_connected(self) -> redis.Redis:
         """Ensure the Redis connection is established and ready.
@@ -205,9 +198,19 @@ class RedisCacheBackend:
                 self._reconnect_attempts = 0
                 self._last_connect_error = None
 
-                logger.info(
-                    f"Successfully connected to Redis server at {self._config.host}:{self._config.port}"
+                # Get connection info for logging
+                host = (
+                    self._connection_params.get("host", "unknown")
+                    if hasattr(self, "_connection_params")
+                    else "custom"
                 )
+                port = (
+                    self._connection_params.get("port", "unknown")
+                    if hasattr(self, "_connection_params")
+                    else "client"
+                )
+
+                logger.info(f"Successfully connected to Redis server at {host}:{port}")
 
             except redis.RedisError as e:
                 # Handle Redis-specific connection errors

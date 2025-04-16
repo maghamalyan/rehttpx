@@ -17,7 +17,11 @@ easy customization and extension.
 from .backend import CacheBackend
 from .middleware import CacheMiddleware
 from .config import CacheConfig
-from .backend.config import MemoryCacheBackendConfig, RedisCacheBackendConfig
+from .backend.config import (
+    MemoryCacheBackendConfig,
+    RedisCacheBackendConfig,
+    RedisConnectionConfig,
+)
 
 __all__ = [
     "CacheBackend",
@@ -25,4 +29,5 @@ __all__ = [
     "CacheConfig",
     "MemoryCacheBackendConfig",
     "RedisCacheBackendConfig",
+    "RedisConnectionConfig",
 ]

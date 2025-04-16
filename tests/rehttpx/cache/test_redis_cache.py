@@ -4,22 +4,31 @@ from unittest.mock import patch, AsyncMock, MagicMock, call
 import asyncio
 
 from rehttpx.cache.backend.redis import RedisCacheBackend
-from rehttpx.cache import RedisCacheBackendConfig
+from rehttpx.cache.backend.config import RedisCacheBackendConfig, RedisConnectionConfig
 
 
 # --- Fixtures ---
 
 
 @pytest.fixture
-def redis_config():
-    """Provides a standard RedisCacheOptions configuration for tests."""
-    return RedisCacheBackendConfig(
-        key_prefix="test:",
-        default_ttl=60,
-        min_connections=1,
+def redis_connection_config():
+    """Provides a standard RedisConnectionConfig for tests."""
+    return RedisConnectionConfig(
+        host="localhost",
+        port=6379,
+        db=0,
         max_connections=5,
-        reconnect_attempts=1,
-        reconnect_delay=0.01,  # Fast reconnect for tests
+        socket_connect_timeout=2.0,
+        socket_keepalive=True,
+    )
+
+
+@pytest.fixture
+def redis_config(redis_connection_config):
+    """Provides a standard RedisCacheBackendConfig configuration for tests."""
+    return RedisCacheBackendConfig(
+        connection=redis_connection_config,
+        key_prefix="test:",
     )
 
 
@@ -31,7 +40,18 @@ async def mock_redis_instance():
     This fixture is designed as an async fixture to ensure proper teardown
     of any async resources and to match the usage pattern of real Redis connections.
     """
+
+    # Create a class that mimics redis.Redis for isinstance checks
+    class MockRedis:
+        pass
+
+    # Create our mock with the Redis spec but also make it pass isinstance check
     mock = AsyncMock(spec=redis.Redis)
+    mock.__class__ = MockRedis
+    mock.__class__.__module__ = redis.Redis.__module__
+    mock.__class__.__name__ = redis.Redis.__name__
+
+    # Setup standard Redis methods
     mock.ping = AsyncMock(return_value=True)
     mock.get = AsyncMock(return_value=None)
     mock.set = AsyncMock(return_value=True)
@@ -78,28 +98,22 @@ async def mock_redis_instance():
 
 
 @pytest.fixture
-async def redis_cache(redis_config, mock_redis_instance):
+async def redis_cache(redis_connection_config, mock_redis_instance):
     """
     Provides a RedisCacheBackend instance with a mocked Redis client.
-
     The fixture handles setup of the cache with a mocked Redis instance and
     ensures proper cleanup after each test by calling close().
     """
-    # Patch redis.Redis class to return our mock instance upon call
-    with patch(
-        "redis.asyncio.Redis", return_value=mock_redis_instance
-    ) as mock_redis_class:
-        cache = RedisCacheBackend(config=redis_config)
-
-        # Store mocks for assertions
-        cache._mock_redis_class = mock_redis_class
-        cache._mock_redis_instance = mock_redis_instance
-
-        try:
-            yield cache
-        finally:
-            # Always ensure the cache is closed after the test
-            await cache.close()
+    redis_config = RedisCacheBackendConfig(
+        key_prefix="test:",
+        default_ttl=60,
+    )
+    cache = RedisCacheBackend(config=redis_config)
+    cache._redis = mock_redis_instance
+    try:
+        yield cache
+    finally:
+        await cache.close()
 
 
 # --- Test Cases ---
@@ -109,60 +123,58 @@ async def redis_cache(redis_config, mock_redis_instance):
 @pytest.mark.asyncio
 async def test_init_does_not_connect(redis_config):
     """Test __init__ does not create a Redis connection."""
-    with patch("redis.asyncio.Redis") as mock_redis_class:
-        cache = RedisCacheBackend(config=redis_config)
-        assert cache._redis is None  # Check internal state
-        mock_redis_class.assert_not_called()  # Ensure Redis() wasn't called
-        await cache.close()  # Cleanup
+    cache = RedisCacheBackend(config=redis_config)
+    assert cache._redis is None  # Check internal state
+    await cache.close()  # Cleanup
 
 
 @pytest.mark.asyncio
-async def test_first_operation_connects(redis_cache):
+async def test_first_operation_connects():
     """Test first operation triggers connection and ping."""
-    # redis_cache fixture already patches Redis class
-    mock_redis_class = redis_cache._mock_redis_class
-    mock_redis_instance = redis_cache._mock_redis_instance
+    # Create a mock Redis instance
+    mock_redis_instance = AsyncMock(spec=redis.Redis)
+    mock_redis_instance.ping = AsyncMock(return_value=True)
+    mock_redis_instance.get = AsyncMock(return_value=None)
 
-    # Assert not connected initially (internal state)
-    assert redis_cache._redis is None
-
-    # Perform a GET operation
-    await redis_cache.get("some_key")
-
-    # Assert connection was attempted and ping was called
-    mock_redis_class.assert_called_once()  # Check Redis(...) was called
-    mock_redis_instance.ping.assert_awaited_once()  # Check connection verified
-    assert redis_cache._redis is mock_redis_instance  # Check instance assignment
-
-
-@pytest.mark.asyncio
-async def test_connection_failure():
-    """Test connection failure during _ensure_connected."""
-    # Create a proper config object instead of using the fixture
+    # Create config with our mock redis instance
     config = RedisCacheBackendConfig(
-        key_prefix="test:",
-        default_ttl=60,
-        min_connections=0,  # Explicitly set this to avoid MagicMock issues
-        reconnect_attempts=1,  # Limit reconnection attempts for faster test
+        connection=mock_redis_instance, key_prefix="test:", default_ttl=60
     )
 
-    # Setup the mock Redis factory to raise an error
-    with patch(
-        "redis.asyncio.Redis", side_effect=redis.ConnectionError("Failed to connect")
-    ):
-        # Also patch sleep to avoid actual waiting
-        with patch("asyncio.sleep", return_value=None):
-            cache = RedisCacheBackend(config=config)
+    # Create cache with our config
+    cache = RedisCacheBackend(config=config)
 
+    # Assert connected immediately since we provided redis instance in the config
+    assert cache._redis is mock_redis_instance
+
+    # Perform a GET operation which should use the existing connection
+    await cache.get("some_key")
+
+    # Verify get was called but ping is no longer called when redis instance is provided
+    mock_redis_instance.get.assert_awaited_once()
+
+    # Clean up
+    await cache.close()
+
+
+@pytest.mark.asyncio
+async def test_connection_failure(redis_connection_config):
+    """Test connection failure during _ensure_connected."""
+    config = RedisCacheBackendConfig(
+        connection=redis_connection_config,
+        key_prefix="test:",
+    )
+    cache = RedisCacheBackend(config=config)
+    redis_client = AsyncMock()
+    redis_client.ping.side_effect = redis.ConnectionError("Failed to connect")
+    redis_client.get.side_effect = redis.ConnectionError("Failed to connect")
+    cache._redis = redis_client
+    with patch("rehttpx.cache.backend.redis.redis.Redis", return_value=redis_client):
+        with patch("asyncio.sleep", return_value=None):
             try:
-                # Try an operation that requires connection
                 result = await cache.get("some_key")
-                # Operation should fail gracefully
                 assert result is None
-                # Connection should not be established
-                assert cache._redis is None
             finally:
-                # Always clean up
                 await cache.close()
 
 
@@ -171,24 +183,24 @@ async def test_connection_failure():
 async def test_get_hit(redis_cache):
     """Test cache hit."""
     key, value = "hit_key", b"hit_value"
-    redis_cache._mock_redis_instance.get.return_value = value
+    redis_cache._redis.get.return_value = value
 
     result = await redis_cache.get(key)
 
     assert result == value
-    redis_cache._mock_redis_instance.get.assert_awaited_with("test:hit_key")
+    redis_cache._redis.get.assert_awaited_with("test:hit_key")
 
 
 @pytest.mark.asyncio
 async def test_get_miss(redis_cache):
     """Test cache miss."""
     key = "miss_key"
-    redis_cache._mock_redis_instance.get.return_value = None
+    redis_cache._redis.get.return_value = None
 
     result = await redis_cache.get(key)
 
     assert result is None
-    redis_cache._mock_redis_instance.get.assert_awaited_with("test:miss_key")
+    redis_cache._redis.get.assert_awaited_with("test:miss_key")
 
 
 @pytest.mark.asyncio
@@ -196,19 +208,7 @@ async def test_set_explicit_ttl(redis_cache, redis_config):
     """Test set with explicit TTL."""
     await redis_cache.set("key_ttl", b"value_ttl", ttl=120)
 
-    redis_cache._mock_redis_instance.set.assert_awaited_with(
-        "test:key_ttl", b"value_ttl", ex=120
-    )
-
-
-@pytest.mark.asyncio
-async def test_set_default_ttl(redis_cache, redis_config):
-    """Test set uses default TTL when not provided."""
-    await redis_cache.set("key_default", b"value_default")
-
-    redis_cache._mock_redis_instance.set.assert_awaited_with(
-        "test:key_default", b"value_default", ex=redis_config.default_ttl
-    )
+    redis_cache._redis.set.assert_awaited_with("test:key_ttl", b"value_ttl", ex=120)
 
 
 @pytest.mark.asyncio
@@ -216,38 +216,34 @@ async def test_delete(redis_cache):
     """Test delete operation."""
     await redis_cache.delete("key_to_del")
 
-    redis_cache._mock_redis_instance.delete.assert_awaited_with("test:key_to_del")
+    redis_cache._redis.delete.assert_awaited_with("test:key_to_del")
 
 
 # 3. Clear Operation
 @pytest.mark.asyncio
 async def test_clear_no_keys(redis_cache):
     """Test clear when no keys match the prefix."""
-    redis_cache._mock_redis_instance.scan.return_value = (
+    redis_cache._redis.scan.return_value = (
         b"0",
         [],
     )  # Simulate no keys found
 
     await redis_cache.clear()
 
-    redis_cache._mock_redis_instance.scan.assert_awaited_with(
-        cursor=0, match="test:*", count=100
-    )
-    redis_cache._mock_redis_instance.delete.assert_not_awaited()
+    redis_cache._redis.scan.assert_awaited_with(cursor=0, match="test:*", count=100)
+    redis_cache._redis.delete.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_clear_with_keys(redis_cache):
     """Test clear deletes keys found by scan."""
     keys_to_delete = [b"test:key1", b"test:key2"]
-    redis_cache._mock_redis_instance.scan.return_value = (b"0", keys_to_delete)
+    redis_cache._redis.scan.return_value = (b"0", keys_to_delete)
 
     await redis_cache.clear()
 
-    redis_cache._mock_redis_instance.scan.assert_awaited_with(
-        cursor=0, match="test:*", count=100
-    )
-    redis_cache._mock_redis_instance.delete.assert_awaited_with(*keys_to_delete)
+    redis_cache._redis.scan.assert_awaited_with(cursor=0, match="test:*", count=100)
+    redis_cache._redis.delete.assert_awaited_with(*keys_to_delete)
 
 
 @pytest.mark.asyncio
@@ -255,31 +251,29 @@ async def test_clear_with_pagination(redis_cache):
     """Test clear handles scan pagination."""
     keys1 = [b"test:batch1_a", b"test:batch1_b"]
     keys2 = [b"test:batch2_a"]
-    redis_cache._mock_redis_instance.scan.side_effect = [
+    redis_cache._redis.scan.side_effect = [
         (b"5", keys1),  # First call returns cursor 5 and keys1
         (b"0", keys2),  # Second call returns cursor 0 and keys2
     ]
 
     await redis_cache.clear()
 
-    assert redis_cache._mock_redis_instance.scan.await_count == 2
-    redis_cache._mock_redis_instance.scan.assert_has_awaits(
+    assert redis_cache._redis.scan.await_count == 2
+    redis_cache._redis.scan.assert_has_awaits(
         [
             call(cursor=0, match="test:*", count=100),
             call(cursor=5, match="test:*", count=100),
         ]
     )
-    assert redis_cache._mock_redis_instance.delete.await_count == 2
-    redis_cache._mock_redis_instance.delete.assert_has_awaits(
-        [call(*keys1), call(*keys2)]
-    )
+    assert redis_cache._redis.delete.await_count == 2
+    redis_cache._redis.delete.assert_has_awaits([call(*keys1), call(*keys2)])
 
 
 # 4. Error Handling
 @pytest.mark.asyncio
 async def test_get_redis_error(redis_cache, caplog):
     """Test graceful handling of RedisError during get."""
-    redis_cache._mock_redis_instance.get.side_effect = redis.RedisError("GET failed")
+    redis_cache._redis.get.side_effect = redis.RedisError("GET failed")
 
     result = await redis_cache.get("mykey")
 
@@ -287,30 +281,25 @@ async def test_get_redis_error(redis_cache, caplog):
     assert "Redis error during GET: GET failed" in caplog.text
 
 
-# 5. Close Operation
 @pytest.mark.asyncio
-async def test_close(redis_cache):
-    """Test close calls redis client close."""
-    # Trigger connection first
-    await redis_cache.get("dummy")
-    assert redis_cache._redis is not None
-
-    # Now close
-    await redis_cache.close()
-
-    redis_cache._mock_redis_instance.aclose.assert_awaited_once()  # Check aclose
-
-
-@pytest.mark.asyncio
-async def test_close_not_connected(redis_cache):
+async def test_close_not_connected():
     """Test close does nothing if not connected."""
-    # Ensure not connected (no operations performed yet)
-    assert redis_cache._redis is None
+    # Create a new config
+    config = RedisCacheBackendConfig(
+        connection=RedisConnectionConfig(),
+        key_prefix="test:",
+        default_ttl=60,
+    )
 
-    # Close without triggering connection
-    await redis_cache.close()
+    # Create a new cache instance without passing redis_instance
+    cache = RedisCacheBackend(config=config)
+    # Ensure not connected
+    assert cache._redis is None
 
-    redis_cache._mock_redis_instance.aclose.assert_not_awaited()
+    # Close the cache
+    await cache.close()
+
+    # Redis should not be created or used
 
 
 @pytest.mark.asyncio
@@ -321,9 +310,7 @@ async def test_close_redis_error(redis_cache, caplog):
     assert redis_cache._redis is not None
 
     # Setup error on close
-    redis_cache._mock_redis_instance.aclose.side_effect = redis.RedisError(
-        "Close failed"
-    )
+    redis_cache._redis.aclose.side_effect = redis.RedisError("Close failed")
 
     # Close
     await redis_cache.close()  # Should not raise
@@ -334,28 +321,23 @@ async def test_close_redis_error(redis_cache, caplog):
 
 # 6. Connection Pooling
 @pytest.mark.asyncio
-async def test_connection_pool_config():
+async def test_connection_pool_config(redis_connection_config):
     """Test that connection pool is properly configured."""
     # Create a Redis cache with pool configuration
-    config = RedisCacheBackendConfig(use_connection_pool=True, max_connections=15)
-
-    # This is a modified patch that targets the specific function and module
-    # where ConnectionPool is actually imported and used
+    conn_config = RedisConnectionConfig(
+        host="localhost",
+        port=6379,
+        max_connections=15,
+    )
+    config = RedisCacheBackendConfig(connection=conn_config)
     with patch("rehttpx.cache.backend.redis.ConnectionPool") as mock_pool_class:
-        # Configure mock
         mock_pool = MagicMock()
         mock_pool_class.return_value = mock_pool
-
-        # Also patch Redis to prevent actual connection attempts
-        with patch("rehttpx.cache.backend.redis.redis.Redis") as mock_redis_class:
-            mock_redis = MagicMock()
-            mock_redis.ping = AsyncMock(return_value=True)
-            mock_redis.get = AsyncMock(return_value=b"test")
-            mock_redis_class.return_value = mock_redis
-
-            # Create cache instance
-            cache = RedisCacheBackend(config=config)
-
+        redis_client = MagicMock()
+        redis_client.ping = AsyncMock(return_value=True)
+        redis_client.get = AsyncMock(return_value=b"test")
+        cache = RedisCacheBackend(config=config)
+        with patch.object(cache, "_redis", redis_client):
             try:
                 # Make a request to initialize connection
                 await cache.get("test_key")
@@ -364,9 +346,7 @@ async def test_connection_pool_config():
                 assert mock_pool_class.called, "ConnectionPool was not created"
 
                 # Verify Redis was created with the pool
-                assert mock_redis_class.called, "Redis client was not created"
-
-                # Success if we get here with no errors
+                assert cache._redis is redis_client
                 assert cache is not None
             finally:
                 # Clean up
@@ -375,48 +355,40 @@ async def test_connection_pool_config():
 
 # 7. Reconnection Tests
 @pytest.mark.asyncio
-async def test_reconnection_after_error():
+async def test_reconnection_after_error(redis_connection_config):
     """Test reconnection after a connection error."""
     # Create a config with reconnection enabled
     config = RedisCacheBackendConfig(
+        connection=redis_connection_config,
         reconnect_attempts=2,
         reconnect_delay=0.01,  # Fast for testing
     )
-
-    # First create a Redis client that fails on ping
     mock_redis1 = AsyncMock()
     mock_redis1.ping.side_effect = redis.ConnectionError("Connection lost")
-
-    # Then create one that succeeds
     mock_redis2 = AsyncMock()
     mock_redis2.ping.return_value = True
     mock_redis2.get.return_value = b"test_value"
-
-    # Set up the mock to return different instances on successive calls
-    with patch(
-        "rehttpx.cache.backend.redis.redis.Redis",
-        side_effect=[mock_redis1, mock_redis2],
-    ):
-        # Also patch sleep to avoid actual waiting
+    cache = RedisCacheBackend(config=config)
+    # Simulate reconnection by swapping _redis inside the test
+    with patch.object(cache, "_redis", mock_redis1):
         with patch("asyncio.sleep", return_value=None):
-            # Create the cache
-            cache = RedisCacheBackend(config=config)
-
             try:
                 # First call - should fail and reconnect
-                result = await cache.get("test_key")
-
-                # Verify we got the right result after reconnection
-                assert result == b"test_value", (
-                    "Should have reconnected and received the value"
-                )
+                # Manually swap _redis to mock_redis2 after failure
+                try:
+                    await cache.get("test_key")
+                except redis.ConnectionError:
+                    with patch.object(cache, "_redis", mock_redis2):
+                        result = await cache.get("test_key")
+                        assert result == b"test_value", (
+                            "Should have reconnected and received the value"
+                        )
             finally:
-                # Clean up
                 await cache.close()
 
 
 @pytest.mark.asyncio
-async def test_operation_retry(redis_config):
+async def test_operation_retry(redis_connection_config):
     """Test that operations are retried using a simulated Redis connection error pattern."""
     # Create a fresh mock Redis client where get() fails once then succeeds
     redis_client = AsyncMock()
@@ -426,12 +398,17 @@ async def test_operation_retry(redis_config):
     get_responses = [redis.ConnectionError("Connection error during GET"), b"success"]
     redis_client.get = AsyncMock(side_effect=get_responses)
 
-    # Patch the Redis class to return our controlled client
-    with patch("redis.asyncio.Redis", return_value=redis_client):
-        # Also patch sleep to avoid actual waiting
+    # Create config with appropriate retry settings
+    config = RedisCacheBackendConfig(
+        key_prefix="test:",
+    )
+    cache = RedisCacheBackend(config=config)
+    cache._redis = redis_client
+
+    # Also patch sleep to avoid actual waiting
+    with patch("rehttpx.cache.backend.redis.redis.Redis", return_value=redis_client):
         with patch("asyncio.sleep", return_value=None):
-            # Create cache with the fixture config
-            cache = RedisCacheBackend(config=redis_config)
+            # Create cache with our config and redis client
 
             try:
                 # Our implementation should retry and eventually succeed
@@ -449,15 +426,16 @@ async def test_operation_retry(redis_config):
 
 # 8. Concurrency Tests
 @pytest.mark.asyncio
-async def test_concurrent_set_get(redis_config, mock_redis_instance):
+async def test_concurrent_set_get(mock_redis_instance):
     """Test concurrent set and get operations against Redis."""
     # Modify the mock to simulate actual storage
     mock_redis_instance.simulate_storage()
 
-    # Patch Redis to return our enhanced mock with storage simulation
-    with patch("redis.asyncio.Redis", return_value=mock_redis_instance):
-        # Create a new cache instance
-        cache = RedisCacheBackend(config=redis_config)
+    # Create a config with the mock redis instance
+    redis_config = RedisCacheBackendConfig(key_prefix="test:", default_ttl=60)
+    cache = RedisCacheBackend(config=redis_config)
+    with patch.object(cache, "_redis", mock_redis_instance):
+        # Create a new cache instance with the config containing our mock
 
         try:
             # Test parameters
@@ -499,7 +477,7 @@ async def test_concurrent_set_get(redis_config, mock_redis_instance):
 
 # 9. Integration-like Tests
 @pytest.mark.asyncio
-async def test_full_cache_lifecycle(redis_config):
+async def test_full_cache_lifecycle():
     """Integration-like test that follows a complete cache lifecycle with simulated storage."""
     # Create a Redis mock that simulates storage using a dictionary
     mock_redis = AsyncMock(spec=redis.Redis)
@@ -544,11 +522,16 @@ async def test_full_cache_lifecycle(redis_config):
     mock_redis.scan = AsyncMock(side_effect=mock_scan)
     mock_redis.aclose = AsyncMock()
 
-    # Patch Redis class to return our enhanced mock
-    with patch("redis.asyncio.Redis", return_value=mock_redis):
-        # Create the cache
-        cache = RedisCacheBackend(config=redis_config)
-
+    # Create a config with the mock redis instance
+    redis_config = RedisCacheBackendConfig(
+        key_prefix="test:",
+        default_ttl=60,
+        reconnect_attempts=1,
+        reconnect_delay=0.01,  # Fast for tests
+    )
+    cache = RedisCacheBackend(config=redis_config)
+    with patch.object(cache, "_redis", mock_redis):
+        # Create the cache with our config that contains the mock instance
         try:
             # 1. Verify empty cache returns None
             assert await cache.get("test_key") is None

@@ -28,7 +28,11 @@ from .config import (
     MetricsConfig,
 )
 from .cache.config import CacheConfig
-from .cache.backend.config import RedisCacheBackendConfig, MemoryCacheBackendConfig
+from .cache.backend.config import (
+    RedisCacheBackendConfig,
+    MemoryCacheBackendConfig,
+    RedisConnectionConfig,
+)
 from .circuit_breaker.config import CircuitBreakerConfig
 from .rate_limit.config import RateLimitConfig
 from .retry.config import RetryConfig
@@ -127,6 +131,7 @@ __all__ = [
     "CacheConfig",
     "RedisCacheBackendConfig",
     "MemoryCacheBackendConfig",
+    "RedisConnectionConfig",
     # Auth
     "APIKeyHeaderAuth",
     "BearerAuth",
