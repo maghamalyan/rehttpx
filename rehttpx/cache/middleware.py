@@ -36,12 +36,11 @@ class CacheMiddleware:
 
         Args:
             config: Cache configuration
-            backend: Backend for storing and retrieving cached responses
         """
-        self.backend = config.backend
-        self.key_builder = config.key_builder
-        self.strategy = config.strategy
-        self.compression = config.compression_strategy
+        self.backend = config.get_backend()
+        self.key_builder = config.get_key_builder()
+        self.strategy = config.get_strategy()
+        self.compression = config.get_compression_strategy()
 
     async def initialize(self, config: Dict[str, Any]) -> None:
         """Initialize the middleware with async operations if needed.

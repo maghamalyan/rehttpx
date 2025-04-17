@@ -20,7 +20,6 @@ from pydantic import (
 )
 
 from rehttpx.cache.config import CacheConfig
-from rehttpx.cache.backend import MemoryCacheBackendConfig
 from rehttpx.retry.config import RetryConfig
 from rehttpx.rate_limit.config import RateLimitConfig
 
@@ -746,14 +745,10 @@ class ClientConfig:
         }
     )
     raise_for_status: bool = field(default=True)
-    retry: Optional[Any] = field(default=None)  # Will be set in post_init
-    cache: Optional[CacheConfig] = field(
-        default_factory=lambda: CacheConfig(
-            backend_or_config=MemoryCacheBackendConfig()
-        )
-    )
+    retry: Optional[RetryConfig] = field(default_factory=RetryConfig)
+    cache: Optional[CacheConfig] = field(default_factory=CacheConfig)
     auth: Optional[httpx.Auth] = field(default=None)
-    rate_limit: Optional[Any] = field(default=None)  # Will be set in post_init
+    rate_limit: Optional[Any] = field(default=None)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     follow_redirects: bool = field(default=True)
     max_redirects: int = field(default=10)
@@ -786,8 +781,5 @@ class ClientConfig:
                 f"max_redirects must be at least 1, got {self.max_redirects}"
             )
 
-        # Set default config values for middleware components
-        if self.retry is None:
-            self.retry = RetryConfig()
         if self.rate_limit is None:
             self.rate_limit = RateLimitConfig()

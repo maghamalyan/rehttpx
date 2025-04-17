@@ -50,11 +50,15 @@ from .config import (
     MemoryCacheBackendConfig,
     RedisCacheBackendConfig,
     RedisConnectionConfig,
+    CacheBackendConfig,
 )
+from .factory import from_config
 
 __all__ = [
     "CacheBackend",
     "MemoryCacheBackendConfig",
     "RedisCacheBackendConfig",
     "RedisConnectionConfig",
+    "CacheBackendConfig",
+    "from_config",
 ]

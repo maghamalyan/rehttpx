@@ -32,10 +32,8 @@ from ..middleware.chain import MiddlewareChain
 from ..middleware.context import RequestContext
 from ..config import ClientConfig, TimeoutConfig
 from ..errors import (
-    HttpConnectionError,
     ErrorHandler,
     HTTPError,
-    RequestTimeoutError,
     ValidationError,
 )
 from ..metrics import MetricsCollector, MetricsExporter
@@ -141,26 +139,12 @@ class Client:
         if metrics_exporter:
             logger.debug("Metrics exporter configured for HTTP client")
 
-        # Configure default exception lists
-        self._setup_default_exception_handlers()
-
         # Build middleware chain
         self._middleware_chain = self._build_middleware_chain(override_middlewares)
 
         # Initialize httpx client
         self._http_client = _httpx_client_instance or self._create_httpx_client()
         self._is_closed = False
-
-    def _setup_default_exception_handlers(self) -> None:
-        """Configure default exception lists for middleware components."""
-        default_exceptions: List[Type[Exception]] = [
-            RequestTimeoutError,
-            HttpConnectionError,
-        ]
-
-        # Configure retry exceptions
-        if self.config.retry and not self.config.retry.retry_exceptions:
-            self.config.retry.retry_exceptions = default_exceptions
 
     def _build_middleware_chain(
         self, override_middlewares: Optional[List[Middleware]]
@@ -1764,7 +1748,7 @@ class _MiddlewareFactory:
             f"Retry middleware enabled: max {self.config.retry.max_retries} retries"
         )
         return RetryMiddleware(
-            config=self.config.retry,
+            retry=self.config.retry,
         )
 
 

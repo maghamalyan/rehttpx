@@ -1,25 +1,24 @@
-from dataclasses import dataclass, InitVar, field
-from typing import Optional
+from dataclasses import dataclass, field
 
-from rehttpx.cache.backend import (
-    RedisCacheBackendConfig,
-    MemoryCacheBackendConfig,
+from .backend import (
+    CacheBackendConfig,
     CacheBackend,
 )
-from rehttpx.cache.compression import (
+from .backend.factory import from_config as backend_from_config
+from .compression import (
     CacheCompressionStrategy,
     CacheCompressionConfig,
-    DefaultCacheCompressionStrategy,
 )
-from rehttpx.cache.key_builder import (
+from .compression.factory import from_config as compression_from_config
+from .key_builder import (
     CacheKeyBuilder,
     KeyBuilderConfig,
-    DefaultCacheKeyBuilder,
 )
-from rehttpx.cache.strategy import CacheStrategy, DefaultCacheStrategy
-from rehttpx.cache.strategy.config import CacheStrategyConfig
-
-CacheBackendConfig = RedisCacheBackendConfig | MemoryCacheBackendConfig
+from .key_builder.factory import from_config as key_builder_from_config
+from .strategy import CacheStrategy
+from .strategy.config import CacheStrategyConfig
+from .strategy.factory import from_config as strategy_from_config
+from .backend.config import MemoryCacheBackendConfig
 
 
 @dataclass
@@ -38,12 +37,12 @@ class CacheConfig:
             for simplicity or RedisCacheOptions for persistence and sharing.
 
         strategy: Cache strategy or strategy configuration.
-            Default: DefaultCacheStrategy()
+            Default: None
             Note: Controls caching policies such as which responses to cache and for how long.
             Can be a CacheStrategy instance or a CacheStrategyConfig.
 
         key_builder: Cache key builder or key builder configuration.
-            Default: DefaultCacheKeyBuilder()
+            Default: None
             Note: Controls how cache keys are generated from requests.
             Can be a CacheKeyBuilder instance or a KeyBuilderConfig.
 
@@ -109,63 +108,37 @@ class CacheConfig:
         ```
     """
 
-    backend_or_config: InitVar[CacheBackend | CacheBackendConfig]
-    strategy_or_config: InitVar[Optional[CacheStrategy | CacheStrategyConfig]] = field(
-        default=None
+    backend: CacheBackend | CacheBackendConfig = field(
+        default_factory=MemoryCacheBackendConfig
     )
-    key_builder_or_config: InitVar[Optional[CacheKeyBuilder | KeyBuilderConfig]] = (
-        field(default=None)
+    strategy: CacheStrategy | CacheStrategyConfig = field(
+        default_factory=CacheStrategyConfig
     )
-    compression_strategy_or_config: InitVar[
-        Optional[CacheCompressionStrategy | CacheCompressionConfig]
-    ] = field(default=None)
+    key_builder: CacheKeyBuilder | KeyBuilderConfig = field(
+        default_factory=KeyBuilderConfig
+    )
+    compression_strategy: CacheCompressionStrategy | CacheCompressionConfig | None = (
+        field(default_factory=CacheCompressionConfig)
+    )
 
-    backend: CacheBackend = field(init=False)
-    strategy: CacheStrategy = field(init=False)
-    key_builder: CacheKeyBuilder = field(init=False)
-    compression_strategy: Optional[CacheCompressionStrategy] = field(init=False)
+    def get_backend(self) -> CacheBackend:
+        if isinstance(self.backend, CacheBackend):
+            return self.backend
+        return backend_from_config(self.backend)
 
-    def __post_init__(
-        self,
-        backend_or_config: CacheBackend | CacheBackendConfig,
-        strategy_or_config: Optional[CacheStrategy | CacheStrategyConfig],
-        key_builder_or_config: Optional[CacheKeyBuilder | KeyBuilderConfig],
-        compression_strategy_or_config: Optional[
-            CacheCompressionStrategy | CacheCompressionConfig
-        ],
-    ):
-        """Validate configuration values after initialization."""
+    def get_strategy(self) -> CacheStrategy:
+        if isinstance(self.strategy, CacheStrategy):
+            return self.strategy
+        return strategy_from_config(self.strategy)
 
-        if strategy_or_config is None:
-            self.strategy = DefaultCacheStrategy(CacheStrategyConfig())
-        elif isinstance(strategy_or_config, CacheStrategyConfig):
-            self.strategy = DefaultCacheStrategy(strategy_or_config)
-        elif isinstance(strategy_or_config, CacheStrategy):
-            self.strategy = strategy_or_config
+    def get_key_builder(self) -> CacheKeyBuilder:
+        if isinstance(self.key_builder, CacheKeyBuilder):
+            return self.key_builder
+        return key_builder_from_config(self.key_builder)
 
-        if key_builder_or_config is None:
-            self.key_builder = DefaultCacheKeyBuilder(KeyBuilderConfig())
-        elif isinstance(key_builder_or_config, KeyBuilderConfig):
-            self.key_builder = DefaultCacheKeyBuilder(key_builder_or_config)
-        elif isinstance(key_builder_or_config, CacheKeyBuilder):
-            self.key_builder = key_builder_or_config
-
-        if compression_strategy_or_config is None:
-            self.compression_strategy = None
-        elif isinstance(compression_strategy_or_config, CacheCompressionConfig):
-            self.compression_strategy = DefaultCacheCompressionStrategy(
-                compression_strategy_or_config
-            )
-        elif isinstance(compression_strategy_or_config, CacheCompressionStrategy):
-            self.compression_strategy = compression_strategy_or_config
-
-        if isinstance(backend_or_config, MemoryCacheBackendConfig):
-            from rehttpx.cache.backend.memory import MemoryCacheBackend
-
-            self.backend = MemoryCacheBackend(backend_or_config)
-        elif isinstance(backend_or_config, RedisCacheBackendConfig):
-            from rehttpx.cache.backend.redis import RedisCacheBackend
-
-            self.backend = RedisCacheBackend(backend_or_config)
-        elif isinstance(backend_or_config, CacheBackend):
-            self.backend = backend_or_config
+    def get_compression_strategy(self) -> CacheCompressionStrategy | None:
+        if self.compression_strategy is None:
+            return None
+        if isinstance(self.compression_strategy, CacheCompressionStrategy):
+            return self.compression_strategy
+        return compression_from_config(self.compression_strategy)

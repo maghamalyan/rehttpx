@@ -18,7 +18,6 @@ from typing import Any, Dict, Optional
 
 from rehttpx.client.request import Request
 from rehttpx.client.response import Response
-from rehttpx.retry.config import RetryConfig
 
 
 class HTTPError(Exception):
@@ -70,41 +69,8 @@ class HTTPError(Exception):
         self.details = details or {}
         self.status_code = response.status_code if response else None
 
-    def is_retryable(self, config: RetryConfig) -> bool:
-        """
-        Determine if this error should be retried based on the retry policy.
-
-        This method uses the retry configuration to determine if the request
-        that caused this error should be retried. It checks:
-        1. If the request method is in the allowed retry methods
-        2. If this exception type is in the configured retry_exceptions
-        3. If the status code is in the configured retry_statuses
-
-        Args:
-            config: The retry configuration to use for the decision
-
-        Returns:
-            True if the error is retryable, False otherwise
-        """
-        if (
-            not config or not self.request
-        ):  # Cannot retry without config or request context
-            return False
-
-        # Check if request method is generally retryable
-        if self.request.method not in config.retry_methods:
-            return False
-
-        # Check exception type first
-        for exc_type in config.retry_exceptions:
-            if isinstance(self, exc_type):
-                return True  # Exception matches and method is retryable
-
-        # Check status code if it's primarily an HTTP status error
-        if self.response and self.status_code in config.retry_statuses:
-            return True  # Status matches and method is retryable
-
-        return False  # Default to not retryable
+    def is_retryable(self) -> bool:
+        return True
 
     def __str__(self) -> str:
         """
@@ -193,6 +159,9 @@ class SSLError(NetworkError):
     def __init__(self, message: str = "SSL error", **kwargs):
         super().__init__(message, **kwargs)
 
+    def is_retryable(self) -> bool:
+        return False
+
 
 class RedirectionError(HTTPError):
     """Base for 3xx redirection errors."""
@@ -255,6 +224,9 @@ class ClientError(HTTPError):
 
     def __init__(self, message: str = "Client Error", **kwargs):
         super().__init__(message, **kwargs)
+
+    def is_retryable(self) -> bool:
+        return False
 
 
 class ConfigurationError(HTTPError):
@@ -396,12 +368,18 @@ class LockedError(ClientError):
     def __init__(self, message: str = "Locked", **kwargs):
         super().__init__(message, **kwargs)
 
+    def is_retryable(self) -> bool:
+        return True
+
 
 class TooEarlyError(ClientError):
     """425 Too Early."""
 
     def __init__(self, message: str = "Too Early", **kwargs):
         super().__init__(message, **kwargs)
+
+    def is_retryable(self) -> bool:
+        return True
 
 
 class UpgradeRequiredError(ClientError):
@@ -424,14 +402,8 @@ class RateLimitError(ClientError):
     def __init__(self, message: str = "Rate Limit Exceeded", **kwargs):
         super().__init__(message, **kwargs)
 
-    def is_retryable(self, config: Any) -> bool:
-        # Rate limit errors are typically retryable if they're in the retry_statuses
-        if not config or not self.request:
-            return False
-        return (
-            self.request.method in config.retry_methods
-            and self.status_code in config.retry_statuses
-        )
+    def is_retryable(self) -> bool:
+        return True
 
 
 class RequestHeaderFieldsTooLargeError(ClientError):
@@ -486,12 +458,18 @@ class TokenBucketError(RateLimitError):
         self.rate = rate
         self.max_tokens = max_tokens
 
+    def is_retryable(self) -> bool:
+        return True
+
 
 class ServerError(HTTPError):
     """Base for 5xx server errors."""
 
     def __init__(self, message: str = "Server Error", **kwargs):
         super().__init__(message, **kwargs)
+
+    def is_retryable(self) -> bool:
+        return True
 
 
 class InternalServerError(ServerError):
@@ -528,6 +506,9 @@ class HttpVersionNotSupportedError(ServerError):
     def __init__(self, message: str = "HTTP Version Not Supported", **kwargs):
         super().__init__(message, **kwargs)
 
+    def is_retryable(self) -> bool:
+        return False
+
 
 class ValidationError(HTTPError):
     """
@@ -559,8 +540,8 @@ class ValidationError(HTTPError):
                     .strip()
                 )
 
-    def is_retryable(self, config: Any) -> bool:
-        return False  # Validation errors are typically not retryable
+    def is_retryable(self) -> bool:
+        return False
 
     def get_validation_errors(self) -> list:
         """
@@ -592,6 +573,9 @@ class CacheError(HTTPError):
     def __init__(self, message: str = "Cache operation failed", **kwargs):
         super().__init__(message, **kwargs)
 
+    def is_retryable(self) -> bool:
+        return True
+
 
 class TooManyRedirects(HTTPError):
     """Exception raised when the maximum number of redirects is exceeded."""
@@ -599,11 +583,11 @@ class TooManyRedirects(HTTPError):
     def __init__(self, message: str = "Too many redirects", **kwargs):
         super().__init__(message, **kwargs)
 
-    def is_retryable(self, config: Any) -> bool:
-        return False  # Generally not retryable by default
+    def is_retryable(self) -> bool:
+        return True
 
 
-class RetryLimitExceeded(Exception):
+class RetryLimitExceeded(HTTPError):
     """
     Exception raised when the maximum number of retries has been exceeded.
 
@@ -612,15 +596,5 @@ class RetryLimitExceeded(Exception):
     the original exception as the `__cause__` to maintain the full error chain.
     """
 
-    def __init__(
-        self,
-        message: str,
-        request: Optional[Any] = None,
-        original_error: Optional[Exception] = None,
-    ):
-        super().__init__(message)
-        self.request = request
-        # Set the original error as the cause of this exception
-        # This ensures the full error chain is preserved and traceback shows the original error
-        if original_error is not None:
-            self.__cause__ = original_error
+    def is_retryable(self) -> bool:
+        return False

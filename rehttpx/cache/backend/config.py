@@ -262,3 +262,6 @@ class MemoryCacheBackendConfig:
             raise ValueError(
                 f"default_ttl must be non-negative, got {self.default_ttl}"
             )
+
+
+CacheBackendConfig = RedisCacheBackendConfig | MemoryCacheBackendConfig

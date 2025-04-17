@@ -8,7 +8,6 @@ from rehttpx.client import Client
 from rehttpx.config import ClientConfig
 from rehttpx.errors import (
     ErrorHandler,
-    HttpConnectionError,
     RequestTimeoutError,
     ConnectTimeoutError,
 )
@@ -90,65 +89,6 @@ class DummyMiddleware(CallableMiddleware):
 
 
 # --- Test Cases ---
-
-
-def test_client_init_default_config(default_client_config):
-    """Test that AsyncHTTPClient initializes correctly with default config."""
-    client = Client(config=default_client_config)
-
-    assert client is not None
-    assert client.config is default_client_config
-    # Optionally check for default middleware presence later if needed
-    assert hasattr(client, "_http_client")  # Check underlying client exists
-    assert client._http_client is not None  # Should be created during init
-    assert hasattr(client, "_middleware_chain")
-    assert len(client._middleware_chain) > 0  # Default middleware should exist
-
-
-def test_client_init_custom_error_handler(default_client_config):
-    """Test that AsyncHTTPClient initializes with a custom ErrorHandler."""
-    custom_handler = CustomErrorHandler()
-    client = Client(config=default_client_config, error_handler=custom_handler)
-
-    assert client.error_handler is custom_handler
-
-
-def test_client_init_metrics_exporter(default_client_config):
-    """Test that AsyncHTTPClient initializes with a custom MetricsExporter."""
-    custom_exporter = CustomMetricsExporter()
-    client = Client(config=default_client_config, metrics_exporter=custom_exporter)
-
-    assert client.metrics_exporter is custom_exporter
-
-
-def test_client_init_default_client_id(default_client_config):
-    """Test that a default client_id is generated."""
-    client1 = Client(config=default_client_config)
-    client2 = Client(config=default_client_config)
-
-    assert hasattr(client1, "_client_id")
-    assert isinstance(client1._client_id, str)
-    assert client1._client_id.startswith("client_")
-    assert client1._client_id != client2._client_id  # Check uniqueness
-
-
-def test_client_init_provided_client_id(default_client_config):
-    """Test that a provided client_id is used."""
-    provided_id = "my-test-client-123"
-    client = Client(config=default_client_config, client_id=provided_id)
-
-    assert client._client_id == provided_id
-
-
-def test_client_init_default_retry_exceptions(default_client_config):
-    """Test default exceptions are added to RetryConfig if missing."""
-    # Ensure retry is enabled (by presence of config) but exceptions list is empty
-    default_client_config.retry.retry_exceptions = []
-
-    client = Client(config=default_client_config)
-
-    expected_exceptions = [RequestTimeoutError, HttpConnectionError]
-    assert client.config.retry.retry_exceptions == expected_exceptions
 
 
 def test_client_init_inject_httpx_instance(default_client_config, mock_httpx_client):

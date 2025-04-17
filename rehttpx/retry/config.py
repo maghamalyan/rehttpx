@@ -1,5 +1,9 @@
 from dataclasses import dataclass, field
-from typing import List, Type
+from typing import List, Optional, Callable, Literal
+
+from .backoff import BackOff
+from .backoff.config import ExponentialBackOffConfig, BackoffConfig
+from .backoff.factory import from_config
 
 
 @dataclass
@@ -19,13 +23,6 @@ class RetryConfig:
             Examples: 3, 5, 0
             Note: Set to 0 to disable retries. Values above 5 are rarely useful and may
             overload servers.
-
-        retry_statuses: HTTP status codes that should trigger a retry.
-            Valid values: Any HTTP status code between 400-599
-            Recommended values: [429, 500, 502, 503, 504]
-            Examples: [429, 500, 502, 503, 504], [500, 502, 503]
-            Note: 429 indicates rate limiting, 5xx codes indicate server errors.
-            Typically don't retry 4xx except 429.
 
         retry_methods: HTTP methods that are safe to retry.
             Valid values: GET, HEAD, OPTIONS, DELETE, PUT, POST, PATCH
@@ -116,17 +113,10 @@ class RetryConfig:
     """
 
     max_retries: int = field(default=3)
-    retry_statuses: List[int] = field(default_factory=lambda: [429, 500, 502, 503, 504])
-    retry_methods: List[str] = field(default_factory=lambda: ["GET", "HEAD", "OPTIONS"])
-    retry_exceptions: List[Type[Exception]] = field(
-        default_factory=list
-    )  # Will be populated with HttpConnectionError, RequestTimeoutError in client.py
-    backoff_factor: float = field(default=0.3)
-    max_backoff: float = field(default=60.0)
-    jitter_ratio: float = field(default=0.1)
+    retry_on: Optional[Callable[[Exception], bool]] = field(default=None)
     respect_retry_after_header: bool = field(default=True)
-    use_per_attempt_timeout: bool = field(default=True)
-    per_attempt_timeout_factor: float = field(default=0.8)
+    retry_methods: List[str] | Literal["all"] = field(default="all")
+    backoff: BackOff | BackoffConfig = field(default_factory=ExponentialBackOffConfig)
 
     def __post_init__(self):
         """Validate configuration values after initialization."""
@@ -135,55 +125,10 @@ class RetryConfig:
             raise ValueError(
                 f"max_retries must be non-negative, got {self.max_retries}"
             )
-
-        if self.backoff_factor < 0:
-            raise ValueError(
-                f"backoff_factor must be non-negative, got {self.backoff_factor}"
-            )
-
-        if self.max_backoff < 0:
-            raise ValueError(
-                f"max_backoff must be non-negative, got {self.max_backoff}"
-            )
-
-        if self.jitter_ratio < 0 or self.jitter_ratio > 1.0:
-            raise ValueError(
-                f"jitter_ratio must be between 0 and 1.0, got {self.jitter_ratio}"
-            )
-
-        if (
-            self.per_attempt_timeout_factor <= 0
-            or self.per_attempt_timeout_factor > 1.0
-        ):
-            raise ValueError(
-                f"per_attempt_timeout_factor must be greater than 0 and at most 1.0, got {self.per_attempt_timeout_factor}"
-            )
-
-        # Validate retry status codes
-        if self.retry_statuses:
-            for status in self.retry_statuses:
-                if status < 100 or status > 599:
-                    raise ValueError(
-                        f"Invalid HTTP status code: {status}. Must be between 100-599."
-                    )
-
         # Standardize method names to uppercase
         self.retry_methods = [method.upper() for method in self.retry_methods]
 
-        # Validate HTTP methods
-        valid_methods = {
-            "GET",
-            "HEAD",
-            "POST",
-            "PUT",
-            "DELETE",
-            "CONNECT",
-            "OPTIONS",
-            "TRACE",
-            "PATCH",
-        }
-        for method in self.retry_methods:
-            if method not in valid_methods:
-                raise ValueError(
-                    f"Invalid HTTP method: {method}. Must be one of {', '.join(valid_methods)}."
-                )
+    def get_backoff(self) -> BackOff:
+        if isinstance(self.backoff, BackOff):
+            return self.backoff
+        return from_config(self.backoff)

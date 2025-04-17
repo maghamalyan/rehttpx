@@ -415,4 +415,4 @@ async def test_token_bucket_error_retryable():
         error.status_code = 429
 
         # Check if it's retryable with our mock config
-        assert error.is_retryable(MockRetryConfig())
+        assert error.is_retryable()

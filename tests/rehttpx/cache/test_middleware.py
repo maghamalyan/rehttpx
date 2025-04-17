@@ -35,7 +35,7 @@ def mock_metrics_collector():
 
 @pytest.fixture
 def default_cache_config():
-    return CacheConfig(backend_or_config=MemoryCacheBackendConfig())
+    return CacheConfig(backend=MemoryCacheBackendConfig())
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def default_client_config():
 
 @pytest.fixture
 def cache_middleware(default_cache_config, mock_cache_backend):
-    return CacheMiddleware(CacheConfig(backend_or_config=mock_cache_backend))
+    return CacheMiddleware(CacheConfig(backend=mock_cache_backend))
 
 
 @pytest.fixture
@@ -288,9 +288,7 @@ async def test_vary_headers_with_strategy():
     mock_strategy.should_revalidate.return_value = False
 
     # Create a middleware instance using the mocked strategy
-    config = CacheConfig(
-        strategy_or_config=mock_strategy, backend_or_config=MemoryCacheBackendConfig()
-    )
+    config = CacheConfig(strategy=mock_strategy, backend=MemoryCacheBackendConfig())
     middleware = CacheMiddleware(config)
 
     # Create a request with headers
@@ -355,8 +353,8 @@ async def test_vary_headers_with_strategy():
 async def test_get_cache_ttl_with_strategy():
     """Test the middleware uses the strategy for TTL calculation."""
     config = CacheConfig(
-        strategy_or_config=CacheStrategyConfig(default_ttl=300),
-        backend_or_config=MemoryCacheBackendConfig(),
+        strategy=CacheStrategyConfig(default_ttl=300),
+        backend=MemoryCacheBackendConfig(),
     )
     middleware = CacheMiddleware(config)
 
@@ -399,7 +397,7 @@ async def test_response_caching(
     call_next = AsyncMock(side_effect=call_next_mock)
 
     cache_key = "GET:http://test.com"
-    ttl = default_cache_config.strategy.config.default_ttl
+    ttl = default_cache_config.strategy.default_ttl
 
     # Configure strategy behavior and patch it into the middleware
     mock_strategy.is_cacheable.return_value = True
@@ -432,8 +430,8 @@ async def test_compression_functionality(
     """Test compression functionality when enabled."""
     # Create middleware with compression enabled
     config = CacheConfig(
-        backend_or_config=mock_cache_backend,
-        compression_strategy_or_config=CacheCompressionConfig(compression_level=6),
+        backend=mock_cache_backend,
+        compression_strategy=CacheCompressionConfig(compression_level=6),
     )
     # Create a mock strategy with appropriate behavior
     mock_strategy = AsyncMock(spec=DefaultCacheStrategy)
@@ -546,8 +544,8 @@ async def test_status_code_caching_with_strategy(
     """Test caching behavior with different status codes using the strategy pattern."""
     # Create config that allows caching non-success responses
     config = CacheConfig(
-        strategy_or_config=CacheStrategyConfig(cache_non_success_responses=True),
-        backend_or_config=mock_cache_backend,
+        strategy=CacheStrategyConfig(cache_non_success_responses=True),
+        backend=mock_cache_backend,
     )
 
     # Create a real strategy instance (not a mock) since we want to test its logic
