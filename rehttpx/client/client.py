@@ -1723,15 +1723,12 @@ class _MiddlewareFactory:
         Returns:
             RateLimitMiddleware instance or None if disabled.
         """
-        if not (self.config.rate_limit and self.config.rate_limit.enabled):
+        if not self.config.rate_limit:
             return None
 
-        logger.info(
-            f"Rate limit middleware enabled: {self.config.rate_limit.calls_per_second} req/s"
-        )
+        logger.info("Rate limit middleware enabled")
         return RateLimitMiddleware(
             config=self.config.rate_limit,
-            client_id=self.client_id,
         )
 
     def _create_retry_middleware(self) -> Optional[RetryMiddleware]:

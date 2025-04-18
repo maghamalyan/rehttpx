@@ -86,7 +86,7 @@ from .middleware import (
 )
 
 # Rate limiting
-from .rate_limit import TokenBucket, GlobalRateLimitManager, RateLimitMiddleware
+from .rate_limit import RateLimiter, TokenBucketLimiter, RateLimitMiddleware
 
 # Metrics
 from .metrics import (
@@ -172,7 +172,7 @@ __all__ = [
     "CacheBackend",
     "CacheMiddleware",
     # Rate limiting
-    "TokenBucket",
-    "GlobalRateLimitManager",
+    "RateLimiter",
+    "TokenBucketLimiter",
     "RateLimitMiddleware",
 ]

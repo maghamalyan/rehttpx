@@ -748,7 +748,7 @@ class ClientConfig:
     retry: Optional[RetryConfig] = field(default_factory=RetryConfig)
     cache: Optional[CacheConfig] = field(default_factory=CacheConfig)
     auth: Optional[httpx.Auth] = field(default=None)
-    rate_limit: Optional[Any] = field(default=None)
+    rate_limit: Optional[RateLimitConfig] = field(default_factory=RateLimitConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     follow_redirects: bool = field(default=True)
     max_redirects: int = field(default=10)
@@ -780,6 +780,3 @@ class ClientConfig:
             raise ValueError(
                 f"max_redirects must be at least 1, got {self.max_redirects}"
             )
-
-        if self.rate_limit is None:
-            self.rate_limit = RateLimitConfig()

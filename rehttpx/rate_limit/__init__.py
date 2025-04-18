@@ -9,8 +9,14 @@ The primary components are:
 - GlobalRateLimitManager: Singleton manager for maintaining rate limit state across the application
 """
 
-from .bucket import TokenBucket
-from .manager import GlobalRateLimitManager
+from .limiter.interface import RateLimiter
+from .config import RateLimitConfig
+from .limiter.token_bucket import TokenBucketLimiter
 from .middleware import RateLimitMiddleware
 
-__all__ = ["TokenBucket", "GlobalRateLimitManager", "RateLimitMiddleware"]
+__all__ = [
+    "RateLimiter",
+    "RateLimitConfig",
+    "TokenBucketLimiter",
+    "RateLimitMiddleware",
+]
