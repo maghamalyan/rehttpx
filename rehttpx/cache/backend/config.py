@@ -176,17 +176,11 @@ class RedisCacheBackendConfig:
                 "connection must be either a RedisConnectionConfig or a Redis client instance"
             )
 
-        # Validate key_prefix
-        if not self.key_prefix:
-            self.key_prefix = "rehttpx_cache:"  # Default if empty
-
-        # Validate default_ttl
         if self.default_ttl < 0:
             raise ValueError(
                 f"Default TTL must be non-negative, got {self.default_ttl}"
             )
 
-        # Validate reconnection settings
         if self.reconnect_attempts < 0:
             raise ValueError(
                 f"Reconnect attempts must be non-negative, got {self.reconnect_attempts}"
@@ -253,11 +247,9 @@ class MemoryCacheBackendConfig:
 
     def __post_init__(self):
         """Validate configuration values after initialization."""
-        # Validate max_size
         if self.max_size < 0:
             raise ValueError(f"max_size must be non-negative, got {self.max_size}")
 
-        # Validate default_ttl
         if self.default_ttl < 0:
             raise ValueError(
                 f"default_ttl must be non-negative, got {self.default_ttl}"

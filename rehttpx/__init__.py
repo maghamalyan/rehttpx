@@ -25,7 +25,6 @@ from .client.request import Request
 from .config import (
     ClientConfig,
     TimeoutConfig,
-    MetricsConfig,
 )
 from .cache.config import CacheConfig
 from .cache.backend.config import (
@@ -88,15 +87,6 @@ from .middleware import (
 # Rate limiting
 from .rate_limit import RateLimiter, TokenBucketLimiter, RateLimitMiddleware
 
-# Metrics
-from .metrics import (
-    MetricsCollector,
-    MetricsExporter,
-    DictionaryExporter,
-    MetricKeys,
-)
-from .metrics.middleware import MetricsMiddleware
-
 # Cache
 from .cache import CacheBackend, CacheMiddleware
 
@@ -116,7 +106,6 @@ __all__ = [
     "TimeoutConfig",
     "RetryConfig",
     "RateLimitConfig",
-    "MetricsConfig",
     "CacheConfig",
     "RedisCacheBackendConfig",
     "MemoryCacheBackendConfig",
@@ -162,12 +151,6 @@ __all__ = [
     "CallableMiddleware",
     "LifecycleMiddleware",
     "RequestContext",
-    # Metrics
-    "MetricsCollector",
-    "MetricsExporter",
-    "DictionaryExporter",
-    "MetricKeys",
-    "MetricsMiddleware",
     # Cache
     "CacheBackend",
     "CacheMiddleware",

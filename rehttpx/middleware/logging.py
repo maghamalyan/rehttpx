@@ -1,4 +1,5 @@
 import logging
+import uuid
 from typing import Any, Optional, Set
 
 from rehttpx.logging import logger, _format_log_message
@@ -12,7 +13,7 @@ LOG_MIDDLEWARE_ERROR = "Middleware error in {middleware}: {error}"
 
 
 def log_middleware_event(
-    request_id: str,
+    request_id: uuid.UUID,
     middleware_name: str,
     event_type: str,
     detail: Any,

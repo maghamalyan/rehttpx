@@ -31,13 +31,13 @@ class StateScope:
         elif scope == StateScopeType.CLIENT_CLASS:
             key = context.client.__class__
         elif scope == StateScopeType.CLIENT:
-            key = context.client_id
+            key = context.client.id
         elif scope == StateScopeType.HOST:
             key = context.request.url.host
         elif scope == StateScopeType.ENDPOINT:
             key = f"{context.request.method} {context.request.url.host}{context.request.url.path}"
         elif scope == StateScopeType.REQUEST:
-            key = context.request_id
+            key = str(context.request.id)
         else:
             raise ValueError(f"Invalid scope: {scope}")
         return cls(type=scope, key=key)

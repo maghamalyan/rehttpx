@@ -516,76 +516,6 @@ class ConnectionConfig:
             raise ValueError(f"retries must be non-negative, got {self.retries}")
 
 
-# todo eliminate
-@dataclass
-class MetricsConfig:
-    """
-    Configuration for request metrics collection.
-
-    This class configures the metrics middleware, which collects and reports statistics
-    about HTTP requests, response times, status codes, and middleware performance.
-    Metrics can be used for monitoring, debugging, and performance analysis.
-
-    Attributes:
-        enabled: Whether metrics collection is enabled.
-            Default: True
-            Examples: True, False
-            Note: Master switch for metrics collection. Set to False to disable all metrics.
-
-        collect_timings: Whether to collect timing information.
-            Default: True
-            Examples: True, False
-            Note: Track request duration and other timing metrics. Minimal performance impact.
-
-        collect_status_codes: Whether to track status code frequencies.
-            Default: True
-            Examples: True, False
-            Note: Track frequency of different HTTP status codes. Helps identify API issues.
-
-        collect_middleware_stats: Whether to track middleware performance.
-            Default: True
-            Examples: True, False
-            Note: Track timing and performance of each middleware component. Slightly higher
-            overhead but useful for debugging.
-
-    Examples:
-        Basic metrics configuration:
-        ```python
-        metrics_config = MetricsConfig()  # All metrics enabled
-        ```
-
-        Minimal metrics collection:
-        ```python
-        metrics_config = MetricsConfig(
-            enabled=True,
-            collect_timings=True,          # Only collect timing information
-            collect_status_codes=False,
-            collect_middleware_stats=False
-        )
-        ```
-
-        Disable metrics collection:
-        ```python
-        metrics_config = MetricsConfig(enabled=False)
-        ```
-
-        Custom metrics configuration:
-        ```python
-        metrics_config = MetricsConfig(
-            enabled=True,
-            collect_timings=True,
-            collect_status_codes=True,
-            collect_middleware_stats=True  # Include middleware performance stats
-        )
-        ```
-    """
-
-    enabled: bool = field(default=True)
-    collect_timings: bool = field(default=True)
-    collect_status_codes: bool = field(default=True)
-    collect_middleware_stats: bool = field(default=True)
-
-
 @dataclass
 class ClientConfig:
     """
@@ -749,7 +679,6 @@ class ClientConfig:
     cache: Optional[CacheConfig] = field(default_factory=CacheConfig)
     auth: Optional[httpx.Auth] = field(default=None)
     rate_limit: Optional[RateLimitConfig] = field(default_factory=RateLimitConfig)
-    metrics: MetricsConfig = field(default_factory=MetricsConfig)
     follow_redirects: bool = field(default=True)
     max_redirects: int = field(default=10)
     connection: ConnectionConfig = field(default_factory=ConnectionConfig)

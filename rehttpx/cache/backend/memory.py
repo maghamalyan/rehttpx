@@ -13,11 +13,12 @@ import logging
 from typing import Dict, Optional, Tuple
 
 from .config import MemoryCacheBackendConfig
+from .interface import CacheBackend
 
 logger = logging.getLogger("rehttpx.cache")
 
 
-class MemoryCacheBackend:
+class MemoryCacheBackend(CacheBackend):
     """In-memory cache implementation with TTL support.
 
     This cache implementation stores data in memory with expiration time
@@ -48,7 +49,6 @@ class MemoryCacheBackend:
         self._lock = asyncio.Lock()
         # Store items as (value, expiry) tuples
         self._cache: Dict[str, Tuple[bytes, float]] = {}
-        logger.debug("Initialized memory cache backend without weak references")
 
     async def initialize(self) -> None:
         """Initialize the cache backend (no-op for in-memory cache).
@@ -81,7 +81,6 @@ class MemoryCacheBackend:
             if expiry < time.time():
                 # Remove expired item
                 del self._cache[key]
-                logger.debug(f"Expired key '{key}' removed from cache")
                 return None
 
             return value
@@ -129,13 +128,9 @@ class MemoryCacheBackend:
                 if self._cache:
                     oldest_key = next(iter(self._cache))
                     del self._cache[oldest_key]
-                    logger.debug(
-                        f"Evicted oldest item with key '{oldest_key}' from cache"
-                    )
 
             # Store the value directly (no weak reference)
             self._cache[key] = (value, expiry)
-            logger.debug(f"Stored key '{key}' with TTL {ttl}s")
 
     async def delete(self, key: str) -> None:
         """Delete an item from the cache by its key.
@@ -149,7 +144,6 @@ class MemoryCacheBackend:
         async with self._lock:
             if key in self._cache:
                 del self._cache[key]
-                logger.debug(f"Deleted key '{key}' from cache")
 
     async def clear(self) -> None:
         """Clear all items from the in-memory cache.
@@ -158,9 +152,7 @@ class MemoryCacheBackend:
         resetting it to an empty state.
         """
         async with self._lock:
-            item_count = len(self._cache)
             self._cache.clear()
-            logger.debug(f"Cleared in-memory cache ({item_count} items)")
 
     async def close(self) -> None:
         """Close the cache resources (no-op for in-memory cache).

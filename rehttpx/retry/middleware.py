@@ -26,11 +26,17 @@ from typing import Awaitable, Callable
 
 from ..middleware.interface import CallableMiddleware
 from ..middleware.context import RequestContext
-from ..errors import HTTPError, RetryLimitExceeded
-from ..metrics import MetricKeys
+from ..errors import RetryLimitExceeded
 from .config import RetryConfig
 from .strategy import RetryStrategy
 from .strategy.factory import from_config as retry_strategy_from_config
+from rehttpx.telemetry import (
+    retry_attempts_counter,
+    retry_success_counter,
+    retry_failure_counter,
+    retry_wait_time_hist,
+    retry_error_counter,
+)
 from ..middleware.logging import log_middleware_event
 
 logger = logging.getLogger("rehttpx")
@@ -61,73 +67,62 @@ class RetryMiddleware(CallableMiddleware):
     ) -> RequestContext:
         """Process the request, handling retries via the RetryStrategy."""
         attempt_number = 0
-
         while True:
             context.error = None
             context.response = None
-            request_id = context.request_id
-
+            request_id = context.request.id
             try:
                 result_context = await call_next(context)
+                # If we succeeded after at least one retry, count as retry_success
+                if attempt_number > 0:
+                    retry_success_counter.add(1)
                 return result_context
             except Exception as e:
                 logger.warning(
                     f"[{request_id}] Error during request processing on attempt {attempt_number}: {e}",
-                    exc_info=False,  # Less verbose logging
+                    exc_info=False,
                 )
-                # Optional: More detailed logging at DEBUG level
                 logger.debug(f"[{request_id}] Full error details:", exc_info=e)
                 should_retry = self._retry.should_retry(
                     attempt_number, e, context.response
                 )
-
+                # Record retry attempt and error type
+                retry_attempts_counter.add(1)
+                retry_error_counter.add(1, {"type": type(e).__name__})
                 if not should_retry:
-                    if should_retry.max_attempts_reached:
-                        logger.error(f"[{request_id}] Raising RetryLimitExceeded.")
+                    if getattr(should_retry, "max_attempts_reached", False):
+                        # If all retries failed, count as retry_failure
+                        retry_failure_counter.add(1)
                         message = f"Max retries exceeded for request: {context.request.method} {context.request.url_str}"
                         raise RetryLimitExceeded(
                             message=message, request=context.request, original_error=e
                         )
                     else:
-                        logger.error(f"[{request_id}] Raising original exception.")
                         raise e
-
-                # Ask the strategy if we should retry based on this error
                 retry_delay = self._retry.get_delay(attempt_number, e, context.response)
-
-            # Update metrics
-            context.metrics.retry_attempts = attempt_number
-            if context.metrics_collector:
-                await context.metrics_collector.record_middleware_metric(
-                    MetricKeys.RETRY_ATTEMPTS,
-                    value=1,
+                # Record wait time before next retry
+                retry_wait_time_hist.record(retry_delay * 1000)
+                log_middleware_event(
+                    request_id,
+                    "RetryMiddleware",
+                    "retry_scheduled",
+                    {
+                        "attempt_number": attempt_number,
+                        "url": context.request.url_str,
+                        "backoff_seconds": retry_delay,
+                        "status_on_failure": getattr(context.error, "status_code", None)
+                        if context.error
+                        else (
+                            context.response.status_code if context.response else None
+                        ),
+                        "error_on_failure": type(context.error).__name__
+                        if context.error
+                        else None,
+                    },
                 )
-
-            log_status = (
-                context.error.status_code
-                if isinstance(context.error, HTTPError)
-                else (context.response.status_code if context.response else None)
-            )
-            log_error_type = type(context.error).__name__ if context.error else None
-
-            log_middleware_event(
-                request_id,
-                "RetryMiddleware",
-                "retry_scheduled",
-                {
-                    "attempt_number": attempt_number,  # Overall attempts including initial
-                    # Strategy-specific details like count/max are logged by the strategy itself
-                    "url": context.request.url_str,
-                    "backoff_seconds": retry_delay,
-                    "status_on_failure": log_status,
-                    "error_on_failure": log_error_type,
-                },
-            )
-
-            logger.info(
-                f"[{request_id}] Waiting {retry_delay:.2f}s before next attempt (overall attempt {attempt_number + 1})."
-            )
-
-            await asyncio.sleep(retry_delay)
-            logger.debug(f"[{request_id}] Proceeding to next attempt.")
-            attempt_number += 1
+                logger.info(
+                    f"[{request_id}] Waiting {retry_delay:.2f}s before next attempt (overall attempt {attempt_number + 1})."
+                )
+                await asyncio.sleep(retry_delay)
+                logger.debug(f"[{request_id}] Proceeding to next attempt.")
+                attempt_number += 1

@@ -9,11 +9,10 @@ import time
 from rehttpx.cache.compression import CacheCompressionConfig
 from rehttpx.cache.middleware import CacheMiddleware
 from rehttpx.config import ClientConfig
-from rehttpx import CacheConfig, MemoryCacheBackendConfig
+from rehttpx import CacheConfig, MemoryCacheBackendConfig, Client
 from rehttpx.client import Response, Request
 from rehttpx.middleware import RequestContext
 from rehttpx.cache.backend import CacheBackend
-from rehttpx.metrics import MetricsCollector
 from rehttpx.cache.strategy import DefaultCacheStrategy
 from rehttpx.cache.strategy.config import CacheStrategyConfig
 
@@ -25,12 +24,6 @@ def mock_cache_backend():
     mock.get = AsyncMock(return_value=None)
     mock.set = AsyncMock()
     return mock
-
-
-@pytest.fixture
-def mock_metrics_collector():
-    # Use AsyncMock to allow asserting calls
-    return AsyncMock(spec=MetricsCollector)
 
 
 @pytest.fixture
@@ -60,6 +53,11 @@ def mock_response(mock_request):
 
 
 @pytest.fixture
+def mock_client(default_client_config):
+    return Client(default_client_config)
+
+
+@pytest.fixture
 def call_next_mock():
     """Mock function for the next middleware in the chain."""
 
@@ -71,11 +69,11 @@ def call_next_mock():
 
 
 @pytest.fixture
-def mock_context(mock_request, mock_metrics_collector, default_client_config):
+def mock_context(mock_request, default_client_config, mock_client):
     return RequestContext(
         request=mock_request,
         config=default_client_config,
-        metrics_collector=mock_metrics_collector,
+        client=mock_client,
     )
 
 
@@ -98,9 +96,6 @@ async def test_cache_hit(
     serialized_response = pickle.dumps(mock_response)
     mock_cache_backend.get.return_value = serialized_response
 
-    # Make sure the metrics are properly handled
-    mock_context.metrics.was_cached = False
-
     # Create a call_next mock function
     async def call_next_mock(ctx):
         # This shouldn't be called on cache hit
@@ -118,9 +113,6 @@ async def test_cache_hit(
         patch.object(cache_middleware, "key_builder", return_value=cache_key),
         patch.object(cache_middleware, "strategy", mock_strategy),
     ):
-        # Add metrics collector to context
-        mock_context.metrics_collector = mock_metrics_collector
-
         # Process context through middleware
         result_context = await cache_middleware(mock_context, call_next)
 
@@ -135,9 +127,6 @@ async def test_cache_hit(
     assert result_context.response is not None
     assert result_context.response.status_code == mock_response.status_code
     assert result_context.response.content == mock_response.content
-
-    # Verify metrics flags were set
-    assert result_context.metrics.was_cached is True
 
     # Verify call_next was not called
     call_next.assert_not_called()
@@ -163,9 +152,6 @@ async def test_cache_miss(
         patch.object(cache_middleware, "key_builder", return_value=cache_key),
         patch.object(cache_middleware, "strategy", mock_strategy),
     ):
-        # Add metrics collector to context
-        mock_context.metrics_collector = mock_metrics_collector
-
         # Process context through middleware
         result_context = await cache_middleware(mock_context, call_next_mock)
 
@@ -177,7 +163,6 @@ async def test_cache_miss(
 
     # Verify response is not set (cache miss)
     assert result_context.response is None
-    assert result_context.metrics.was_cached is False
 
     # Verify call_next was called exactly once
     call_next_mock.assert_called_once_with(mock_context)
@@ -197,9 +182,6 @@ async def test_excluded_path(
     mock_strategy.is_cacheable.return_value = False
 
     with patch.object(cache_middleware, "strategy", mock_strategy):
-        # Add metrics collector to context
-        mock_context.metrics_collector = mock_metrics_collector
-
         # Process context through middleware
         result_context = await cache_middleware(mock_context, call_next_mock)
 
@@ -207,7 +189,6 @@ async def test_excluded_path(
     mock_strategy.is_cacheable.assert_called_once()
     mock_cache_backend.get.assert_not_awaited()
     assert result_context.response is None
-    assert result_context.metrics.was_cached is False
 
     # Verify call_next was called since we're skipping cache
     call_next_mock.assert_called_once_with(mock_context)
@@ -235,7 +216,6 @@ async def test_non_cacheable_method(
     assert mock_strategy.is_cacheable.called
     mock_cache_backend.get.assert_not_awaited()
     assert result_context.response is None
-    assert result_context.metrics.was_cached is False
 
     # Verify call_next was called since we're skipping cache
     call_next_mock.assert_called_once_with(mock_context)
@@ -261,7 +241,6 @@ async def test_cache_error(
     with (
         patch.object(cache_middleware, "key_builder", return_value=cache_key),
         patch.object(cache_middleware, "strategy", mock_strategy),
-        patch("rehttpx.cache.middleware.logger.error"),
     ):
         # Expect an exception due to the mock side effect
         with pytest.raises(Exception, match="Cache connection failed"):
@@ -272,7 +251,6 @@ async def test_cache_error(
     mock_cache_backend.get.assert_awaited_once_with(cache_key)
     # The call above raises, so context is not updated. Check original context state.
     assert mock_context.response is None
-    assert mock_context.metrics.was_cached is False
 
     # Verify call_next was not called since an exception was raised
     call_next_mock.assert_not_called()
@@ -539,7 +517,10 @@ async def test_zero_ttl_response(
 
 @pytest.mark.asyncio
 async def test_status_code_caching_with_strategy(
-    mock_context, mock_cache_backend, default_client_config
+    mock_context,
+    mock_cache_backend,
+    default_client_config,
+    mock_client,
 ):
     """Test caching behavior with different status codes using the strategy pattern."""
     # Create config that allows caching non-success responses
@@ -577,6 +558,7 @@ async def test_status_code_caching_with_strategy(
             request=mock_request,
             response=mock_response,
             config=default_client_config,
+            client=mock_client,
         )
 
         # Test if the response is cacheable using the strategy

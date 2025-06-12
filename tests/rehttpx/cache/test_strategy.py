@@ -4,6 +4,7 @@ Tests for the cache strategy implementation.
 This module contains tests for the caching strategy protocol and its implementations.
 """
 
+from rehttpx import Client
 from rehttpx.cache.strategy.config import CacheStrategyConfig
 from rehttpx.client import Request, Response
 from rehttpx.middleware.context import RequestContext
@@ -20,15 +21,20 @@ class TestDefaultCacheStrategy:
         config = CacheStrategyConfig()
         strategy = DefaultCacheStrategy(config)
         client_config = ClientConfig(base_url=HttpUrl("http://test.com"))
+        client = Client(config=client_config)
 
         # Test GET method (cacheable)
         get_request = Request(method="GET", url=HttpUrl("http://test.com/resource"))
-        get_context = RequestContext(request=get_request, config=client_config)
+        get_context = RequestContext(
+            request=get_request, config=client_config, client=client
+        )
         assert strategy.is_cacheable(get_context) is True
 
         # Test POST method (not cacheable)
         post_request = Request(method="POST", url=HttpUrl("http://test.com/resource"))
-        post_context = RequestContext(request=post_request, config=client_config)
+        post_context = RequestContext(
+            request=post_request, config=client_config, client=client
+        )
         assert strategy.is_cacheable(post_context) is False
 
     def test_is_cacheable_excluded_paths(self):
@@ -36,13 +42,16 @@ class TestDefaultCacheStrategy:
         config = CacheStrategyConfig(excluded_paths=["/api/users/*", "/metrics"])
         strategy = DefaultCacheStrategy(config)
         client_config = ClientConfig(base_url=HttpUrl("http://test.com"))
+        client = Client(config=client_config)
 
         # Test excluded path
         excluded_request = Request(
             method="GET", url=HttpUrl("http://test.com/api/users/123")
         )
         excluded_context = RequestContext(
-            request=excluded_request, config=client_config
+            request=excluded_request,
+            config=client_config,
+            client=client,
         )
         assert strategy.is_cacheable(excluded_context) is False
 
@@ -51,7 +60,9 @@ class TestDefaultCacheStrategy:
             method="GET", url=HttpUrl("http://test.com/api/products")
         )
         included_context = RequestContext(
-            request=included_request, config=client_config
+            request=included_request,
+            config=client_config,
+            client=client,
         )
         assert strategy.is_cacheable(included_context) is True
 
@@ -60,6 +71,7 @@ class TestDefaultCacheStrategy:
         config = CacheStrategyConfig()
         strategy = DefaultCacheStrategy(config)
         client_config = ClientConfig(base_url=HttpUrl("http://test.com"))
+        client = Client(config=client_config)
 
         # Test request with Authorization header
         auth_request = Request(
@@ -67,7 +79,9 @@ class TestDefaultCacheStrategy:
             url=HttpUrl("http://test.com/resource"),
             headers={"Authorization": "Bearer token"},
         )
-        auth_context = RequestContext(request=auth_request, config=client_config)
+        auth_context = RequestContext(
+            request=auth_request, config=client_config, client=client
+        )
         assert strategy.is_cacheable(auth_context) is False
 
     def test_is_cacheable_status_code(self):
@@ -75,6 +89,7 @@ class TestDefaultCacheStrategy:
         config = CacheStrategyConfig()
         strategy = DefaultCacheStrategy(config)
         client_config = ClientConfig(base_url=HttpUrl("http://test.com"))
+        client = Client(config=client_config)
 
         # Test 304 Not Modified (not cacheable)
         request = Request(method="GET", url=HttpUrl("http://test.com/resource"))
@@ -83,6 +98,7 @@ class TestDefaultCacheStrategy:
             request=request,
             response=not_modified_response,
             config=client_config,
+            client=client,
         )
         assert strategy.is_cacheable(not_modified_context) is False
 
@@ -92,6 +108,7 @@ class TestDefaultCacheStrategy:
             request=request,
             response=ok_response,
             config=client_config,
+            client=client,
         )
         assert strategy.is_cacheable(ok_context) is True
 
@@ -103,6 +120,7 @@ class TestDefaultCacheStrategy:
             request=request,
             response=not_found_response,
             config=client_config,
+            client=client,
         )
         assert strategy.is_cacheable(not_found_context) is True
 
@@ -114,6 +132,7 @@ class TestDefaultCacheStrategy:
             request=request,
             response=server_error_response,
             config=client_config,
+            client=client,
         )
         assert strategy.is_cacheable(server_error_context) is False
 

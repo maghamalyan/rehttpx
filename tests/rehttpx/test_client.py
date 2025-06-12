@@ -7,14 +7,11 @@ import httpx
 from rehttpx.client import Client
 from rehttpx.config import ClientConfig
 from rehttpx.errors import (
-    ErrorHandler,
     RequestTimeoutError,
     ConnectTimeoutError,
 )
 from rehttpx.middleware import RequestContext, CallableMiddleware
 from rehttpx.client.result import Result
-from rehttpx.metrics import MetricsExporter, MetricsCollector
-from rehttpx.metrics.middleware import MetricsMiddleware
 from rehttpx.rate_limit.middleware import RateLimitMiddleware
 from rehttpx.retry.middleware import RetryMiddleware
 
@@ -59,35 +56,6 @@ def client_with_mock_httpx(default_client_config, mock_httpx_client):
     )
 
 
-# --- Helper Classes ---
-class CustomErrorHandler(ErrorHandler):
-    def handle_error(self, context, exc):
-        # Dummy implementation for testing
-        return super().handle_error(context, exc)
-
-
-class CustomMetricsExporter(MetricsExporter):
-    def __init__(self):
-        self.exported_metrics = []
-
-    def export(self, context: RequestContext, collector: MetricsCollector):
-        # Dummy implementation for testing
-        self.exported_metrics.append((context, collector))
-        print(f"Exporting metrics for {context.request_id}")
-
-
-# --- Dummy Middleware for Testing ---
-class DummyMiddleware(CallableMiddleware):
-    async def handle_request(self, context: RequestContext) -> RequestContext:
-        return context
-
-    async def handle_response(self, context: RequestContext) -> RequestContext:
-        return context
-
-    async def handle_exception(self, context: RequestContext) -> RequestContext:
-        return context
-
-
 # --- Test Cases ---
 
 
@@ -103,15 +71,10 @@ def test_client_init_inject_httpx_instance(default_client_config, mock_httpx_cli
 def test_client_get_middleware(default_client_config):
     """Test that get_middleware retrieves the correct middleware instance."""
     # Ensure default middlewares are enabled in the config
-    default_client_config.metrics.enabled = True
     default_client_config.rate_limit.enabled = True
     # Retry is enabled by presence of config.retry
 
     client = Client(config=default_client_config)
-
-    # Retrieve each middleware and check its type
-    metrics_mw = client.get_middleware(MetricsMiddleware)
-    assert isinstance(metrics_mw, MetricsMiddleware)
 
     rl_mw = client.get_middleware(RateLimitMiddleware)
     assert isinstance(rl_mw, RateLimitMiddleware)

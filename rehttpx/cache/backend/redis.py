@@ -23,11 +23,12 @@ from redis.asyncio.connection import ConnectionPool
 from redis.backoff import EqualJitterBackoff
 
 from .config import RedisCacheBackendConfig
+from .interface import CacheBackend
 
 logger = logging.getLogger("rehttpx.cache.redis")
 
 
-class RedisCacheBackend:
+class RedisCacheBackend(CacheBackend):
     """Redis-based cache implementation with TTL support and connection pooling.
 
     This cache implementation stores data in Redis, providing a distributed,
@@ -396,11 +397,6 @@ class RedisCacheBackend:
         # Define the operation to execute
         async def get_operation(client, k):
             value = await client.get(k)
-            # Log the result
-            if value is None:
-                logger.debug(f"Cache miss for key: {key}")
-            else:
-                logger.debug(f"Cache hit for key: {key}")
             return value
 
         # Execute the operation with automatic retry
@@ -426,7 +422,6 @@ class RedisCacheBackend:
         # Define the operation to execute
         async def set_operation(client, k, v, ttl):
             await client.set(k, v, ex=ttl)
-            logger.debug(f"Cached item with key: {key}, TTL: {ttl}s")
             return True
 
         # Execute the operation with automatic retry
@@ -434,7 +429,6 @@ class RedisCacheBackend:
             "SET", set_operation, prefixed_key, value, ttl_to_use
         )
 
-        # Log failure if needed
         if result is None:
             logger.warning(f"Failed to cache item with key: {key}")
 
@@ -453,7 +447,6 @@ class RedisCacheBackend:
         # Define the operation to execute
         async def delete_operation(client, k):
             await client.delete(k)
-            logger.debug(f"Deleted item with key: {key}")
             return True
 
         # Execute the operation with automatic retry
@@ -461,7 +454,6 @@ class RedisCacheBackend:
             "DELETE", delete_operation, prefixed_key
         )
 
-        # Log failure if needed
         if result is None:
             logger.warning(f"Failed to delete item with key: {key}")
 
@@ -507,16 +499,11 @@ class RedisCacheBackend:
                 if cursor == b"0" or cursor == "0" or cursor == 0:
                     break
 
-            # Log success
-            logger.debug(
-                f"Cleared {count} items from Redis cache with prefix: {self._key_prefix}"
-            )
             return count
 
         # Execute the operation with automatic retry
         result = await self._execute_with_retry("CLEAR", clear_operation, pattern)
 
-        # Log failure if needed
         if result is None:
             logger.warning("Failed to clear cache")
 

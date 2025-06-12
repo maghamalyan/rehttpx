@@ -1,4 +1,5 @@
 import logging
+import uuid
 from typing import Optional, Set
 
 from .exceptions import HTTPError, RequestTimeoutError, NetworkError
@@ -8,7 +9,7 @@ from ..client.request import Request
 
 
 def log_http_error(
-    request_id: str,
+    request_id: uuid.UUID,
     request: Request,
     error: HTTPError,
     error_type_name: str,

@@ -1,4 +1,5 @@
 import logging
+import uuid
 from typing import Optional, Set, Dict
 from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 
@@ -10,15 +11,13 @@ from rehttpx.logging import (
     DEFAULT_SENSITIVE_HEADERS,
     DEFAULT_SENSITIVE_PARAMS,
 )
-from ..models import RequestMetrics
 
 MAX_ERROR_BODY_LENGTH = 500
 
 
 def log_http_response(
-    request_id: str,
+    request_id: uuid.UUID,
     error: Optional[Exception],
-    metrics: RequestMetrics,
     response: Response,
     sensitive_params: Optional[Set[str]] = None,
 ):
@@ -27,7 +26,6 @@ def log_http_response(
     Args:
         request_id: Request ID
         error: Optional error that occurred during the request
-        metrics: Request metrics
         response: HTTP response
         sensitive_params: Custom set of query params to mask in URLs
     """
@@ -42,8 +40,6 @@ def log_http_response(
 
     # Format redirect info if applicable
     redirect_info = ""
-    if metrics.redirect_count > 0:
-        redirect_info = f" after {metrics.redirect_count} redirects"
 
     # Log at appropriate level based on status code
     status_code = response.status_code
@@ -68,7 +64,7 @@ LOG_REQUEST_ERROR = "HTTP Error: {error_type} {url}"
 
 
 def log_request_error(
-    request_id: str,
+    request_id: uuid.UUID,
     url: str,
     error_type: str,
     error_msg: str,
@@ -120,7 +116,7 @@ LOG_REQUEST_COMPLETE = (
 
 
 def log_request_complete(
-    request_id: str,
+    request_id: uuid.UUID,
     method: str,
     url: str,
     status_code: int,

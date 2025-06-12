@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import AsyncMock, patch, MagicMock
+from unittest.mock import AsyncMock, patch
 
 from rehttpx import Client
 from rehttpx.retry.middleware import RetryMiddleware
@@ -32,7 +32,7 @@ def retry_middleware(retry_config):
 @pytest.fixture
 def mock_context():
     ctx = RequestContext(
-        client=MagicMock(spec=Client),
+        client=Client(config=ClientConfig(base_url="http://example.com")),
         request=Request(method="GET", url="http://example.com"),
         config=ClientConfig(base_url="http://example.com"),
     )
@@ -69,6 +69,7 @@ async def test_successful_retry(async_sleep, mock_context, retry_config):
         config=ClientConfig(base_url=HttpUrl("http://example.com")),
         request=mock_context.request,
         response=mock_response(200, request=mock_context.request),
+        client=mock_context.client,
     )
     call_next = AsyncMock(
         side_effect=[error_to_raise, error_to_raise, success_response]
@@ -128,6 +129,7 @@ async def test_retry_with_retry_after(
         config=ClientConfig(base_url=HttpUrl("http://example.com")),
         request=mock_context.request,
         response=mock_response(200, request=mock_context.request),
+        client=mock_context.client,
     )
     call_next = AsyncMock(side_effect=[error_to_raise, success_response])
     result_context = await middleware(mock_context, call_next)

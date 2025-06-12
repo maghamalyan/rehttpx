@@ -66,7 +66,7 @@ class DefaultCacheStrategy(CacheStrategy):
         # Only cache GET and HEAD methods
         if request.method not in self.config.cachable_methods:
             logger.debug(
-                f"[{context.request_id}] Non-cacheable method: {request.method}"
+                f"[{context.request.id}] Non-cacheable method: {request.method}"
             )
             return False
 
@@ -75,7 +75,7 @@ class DefaultCacheStrategy(CacheStrategy):
         for pattern in self._excluded_patterns:
             if pattern.search(url.unicode_string()):
                 logger.debug(
-                    f"[{context.request_id}] URL matches excluded pattern: {pattern.pattern}"
+                    f"[{context.request.id}] URL matches excluded pattern: {pattern.pattern}"
                 )
                 return False
 
@@ -85,7 +85,7 @@ class DefaultCacheStrategy(CacheStrategy):
                 # Case-insensitive check for Authorization header
                 if header_name.lower() == "authorization":
                     logger.debug(
-                        f"[{context.request_id}] Request contains Authorization header - not caching"
+                        f"[{context.request.id}] Request contains Authorization header - not caching"
                     )
                     return False
 
@@ -96,7 +96,7 @@ class DefaultCacheStrategy(CacheStrategy):
             # Handle 304 Not Modified (should not be cached separately)
             if status_code == 304:
                 logger.debug(
-                    f"[{context.request_id}] Status 304 Not Modified should not be cached separately"
+                    f"[{context.request.id}] Status 304 Not Modified should not be cached separately"
                 )
                 return False
 
@@ -108,7 +108,7 @@ class DefaultCacheStrategy(CacheStrategy):
 
             if not cacheable_by_default and not self.config.cache_non_success_responses:
                 logger.debug(
-                    f"[{context.request_id}] Non-cacheable status code ({status_code}) "
+                    f"[{context.request.id}] Non-cacheable status code ({status_code}) "
                     f"and cache_non_success_responses=False"
                 )
                 return False

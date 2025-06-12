@@ -1,3 +1,4 @@
+import uuid
 from typing import Dict, Optional, Any, Union
 
 from pydantic import Field, HttpUrl, field_validator, BaseModel
@@ -47,6 +48,10 @@ class Request(BaseModel):
         ```
     """
 
+    id: uuid.UUID = Field(
+        default_factory=uuid.uuid4,
+        description="Unique identifier for the request",
+    )
     method: str = Field(
         ...,
         description="HTTP method (GET, POST, PUT, etc.)",

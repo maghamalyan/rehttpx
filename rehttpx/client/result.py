@@ -1,10 +1,9 @@
 from typing import TypeVar, Generic, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 
 from .request import Request
 from .response import Response
-from ..models import RequestMetrics
 
 T = TypeVar("T", bound=(BaseModel | None))
 
@@ -24,7 +23,6 @@ class Result(BaseModel, Generic[T]):
         response: The HTTP response received (if successful)
         data: Parsed response data as a Pydantic model (if successful and model provided)
         error: Exception that occurred during processing (if failed)
-        metrics: Performance metrics collected during the request
 
     Examples:
         Creating a Result with successful response:
@@ -78,31 +76,8 @@ class Result(BaseModel, Generic[T]):
         default=None,
         description="Exception that occurred during processing (if failed)",
     )
-    metrics: Optional[RequestMetrics] = Field(
-        default=None, description="Performance metrics collected during the request"
-    )
 
     model_config = {"arbitrary_types_allowed": True}
-
-    @field_validator("data")
-    @classmethod
-    def validate_data_with_error(cls, value: Optional[T], info):
-        """Validate that data and error are not both present.
-
-        Args:
-            value: The data value to validate
-            info: Validation context
-
-        Returns:
-            The validated data value
-
-        Raises:
-            ValueError: If both data and error are present
-        """
-        error = info.data.get("error")
-        if value is not None and error is not None:
-            raise ValueError("Cannot have both data and error in a Result")
-        return value
 
     @property
     def is_success(self) -> bool:
@@ -137,30 +112,3 @@ class Result(BaseModel, Generic[T]):
             The status code or None if no response was received
         """
         return self.response.status_code if self.response else None
-
-    @property
-    def elapsed_ms(self) -> Optional[float]:
-        """Get the total request duration in milliseconds.
-
-        Returns:
-            Total duration in milliseconds or None if not yet completed
-        """
-        return self.metrics.total_duration_ms if self.metrics else None
-
-    @property
-    def redirect_count(self) -> int:
-        """Get the number of redirects that occurred during the request.
-
-        Returns:
-            Number of redirects
-        """
-        return self.metrics.redirect_count if self.metrics else 0
-
-    @property
-    def retry_count(self) -> int:
-        """Get the number of retry attempts made during the request.
-
-        Returns:
-            Number of retry attempts
-        """
-        return self.metrics.retry_attempts if self.metrics else 0

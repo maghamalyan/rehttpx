@@ -24,8 +24,12 @@ from typing import Awaitable, Callable
 
 from ..middleware.interface import CallableMiddleware
 from ..middleware.context import RequestContext
-from ..metrics import MetricKeys
 from .config import RateLimitConfig
+from rehttpx.telemetry import (
+    rate_limit_requests_counter,
+    rate_limit_limited_counter,
+    rate_limit_wait_time_hist,
+)
 from ..middleware.logging import log_middleware_event
 from ..state.manager import StateScope
 
@@ -69,6 +73,9 @@ class RateLimitMiddleware(CallableMiddleware):
         """
         scope = StateScope.from_context(self.scope, context)
 
+        # Record every request processed by the rate limiter
+        rate_limit_requests_counter.add(1)
+
         # Try to consume a token
         wait_time = await self.limiter.consume(
             scope,
@@ -80,9 +87,8 @@ class RateLimitMiddleware(CallableMiddleware):
         if wait_time > 0:
             wait_ms = wait_time * 1000
 
-            # Log rate limiting
             log_middleware_event(
-                context.request_id,
+                context.request.id,
                 "RateLimitMiddleware",
                 "rate_limit",
                 {
@@ -92,13 +98,7 @@ class RateLimitMiddleware(CallableMiddleware):
                 },
             )
 
-            # Record metric in collector
-            if context.metrics_collector:
-                await context.metrics_collector.record_middleware_metric(
-                    MetricKeys.RATE_LIMITED
-                )
-                # Set the rate limited flag directly in context.metrics
-                context.metrics.was_rate_limited = True
+            rate_limit_limited_counter.add(1)
+            rate_limit_wait_time_hist.record(wait_ms)
 
-        # Call the next middleware in the chain
         return await call_next(context)

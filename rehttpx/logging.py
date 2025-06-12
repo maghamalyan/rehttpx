@@ -30,6 +30,7 @@ your application's logging to set the "rehttpx" logger to DEBUG level.
 """
 
 import logging
+import uuid
 from typing import Any, Dict, Set
 
 # Create the logger
@@ -72,7 +73,7 @@ DEFAULT_SENSITIVE_PARAMS = {
 }
 
 
-def _format_log_message(request_id: str, message: str) -> str:
+def _format_log_message(request_id: uuid.UUID, message: str) -> str:
     """Format a log message with the request ID.
 
     Args:

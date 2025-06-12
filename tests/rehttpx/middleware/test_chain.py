@@ -4,6 +4,7 @@ import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+from rehttpx import Client
 from rehttpx.middleware.chain import MiddlewareChain
 from rehttpx.middleware.interface import LifecycleMiddleware
 from rehttpx.middleware.context import RequestContext
@@ -21,10 +22,15 @@ def client_config():
 
 
 @pytest.fixture
-def request_context(client_config):
+def client(client_config):
+    return Client(config=client_config)
+
+
+@pytest.fixture
+def request_context(client_config, client):
     """Create a basic request context for testing."""
     request = Request(method="GET", url="http://example.com/test")
-    return RequestContext(request=request, config=client_config)
+    return RequestContext(request=request, config=client_config, client=client)
 
 
 @pytest.fixture
@@ -497,7 +503,7 @@ async def test_middleware_chain_remove_lifecycle_middleware():
 
 #
 @pytest.mark.asyncio
-async def test_middleware_chain_concurrency(client_config, counting_middleware):
+async def test_middleware_chain_concurrency(client_config, counting_middleware, client):
     """Test invoking the chain concurrently."""
     # Use multiple counting middleware
     chain = MiddlewareChain(counting_middleware)
@@ -510,6 +516,7 @@ async def test_middleware_chain_concurrency(client_config, counting_middleware):
         RequestContext(
             request=Request(method="GET", url=f"http://example.com/test{i}"),
             config=client_config,
+            client=client,
         )
         for i in range(5)  # Reduced from 10 to 5 to minimize resource usage
     ]

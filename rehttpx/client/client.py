@@ -36,9 +36,7 @@ from ..errors import (
     HTTPError,
     ValidationError,
 )
-from ..metrics import MetricsCollector, MetricsExporter
 from ..cache.middleware import CacheMiddleware
-from ..metrics.middleware import MetricsMiddleware
 from ..rate_limit.middleware import RateLimitMiddleware
 from ..retry.middleware import RetryMiddleware
 from .request import Request
@@ -98,10 +96,9 @@ class Client:
     """
 
     # Public attributes
+    id: uuid.UUID
     config: ClientConfig  # Client configuration settings
     error_handler: ErrorHandler  # Error handling component
-    metrics_collector: MetricsCollector  # Metrics collection component
-    metrics_exporter: Optional[MetricsExporter]  # Optional metrics export component
 
     # Private implementation details
     _http_client: httpx.AsyncClient  # Underlying httpx client
@@ -114,7 +111,6 @@ class Client:
         config: ClientConfig,
         override_middlewares: Optional[List[Middleware]] = None,
         error_handler: Optional[ErrorHandler] = None,
-        metrics_exporter: Optional[MetricsExporter] = None,
         client_id: Optional[str] = None,
         _httpx_client_instance: Optional[httpx.AsyncClient] = None,
     ):
@@ -125,19 +121,13 @@ class Client:
             config: The client configuration object.
             override_middlewares: Optional list to replace the default middleware chain.
             error_handler: Optional custom error handler instance.
-            metrics_exporter: Optional metrics exporter instance.
             client_id: Optional unique ID for this client instance (for shared state).
             _httpx_client_instance: For internal use or testing.
         """
+        self.id = uuid.uuid4()
         self.config = config
         self.error_handler = error_handler or ErrorHandler()
         self._client_id = client_id or f"client_{uuid.uuid4().hex[:8]}"
-
-        # Set up metrics
-        self.metrics_collector = MetricsCollector()
-        self.metrics_exporter = metrics_exporter
-        if metrics_exporter:
-            logger.debug("Metrics exporter configured for HTTP client")
 
         # Build middleware chain
         self._middleware_chain = self._build_middleware_chain(override_middlewares)
@@ -547,7 +537,7 @@ class Client:
         """
         # Log pipeline start with request details
         logger.debug(
-            f"[{context.request_id}] Starting request pipeline: {context.request.method} {context.request.url_str}"
+            f"[{context.request.id}] Starting request pipeline: {context.request.method} {context.request.url_str}"
         )
 
         # Log request body if present and debug logging enabled
@@ -559,7 +549,7 @@ class Client:
                 if len(body_preview) > 200:
                     body_preview = body_preview[:200] + "..."
                 logger.debug(
-                    f"[{context.request_id}] Request {body_type}: {body_preview}"
+                    f"[{context.request.id}] Request {body_type}: {body_preview}"
                 )
 
         # Create a final handler function that will make the actual HTTP request
@@ -591,18 +581,18 @@ class Client:
         )
         if result.error:
             logger.debug(
-                f"[{context.request_id}] Error occurred: {type(result.error).__name__}, raise_for_status={final_raise_for_status}"
+                f"[{context.request.id}] Error occurred: {type(result.error).__name__}, raise_for_status={final_raise_for_status}"
             )
             if final_raise_for_status:
                 logger.debug(
-                    f"[{context.request_id}] Raising error to caller (raise_for_status=True)"
+                    f"[{context.request.id}] Raising error to caller (raise_for_status=True)"
                 )
                 raise result.error
 
         # Parse response into model if needed
         if response_model and result.response and not result.error:
             logger.debug(
-                f"[{context.request_id}] Parsing response into {response_model.__name__} model"
+                f"[{context.request.id}] Parsing response into {response_model.__name__} model"
             )
             self._parse_response_model(result, response_model, context)
 
@@ -612,7 +602,7 @@ class Client:
         # Log pipeline completion with timing
         pipeline_duration = (time.monotonic() - pipeline_start_time) * 1000
         logger.debug(
-            f"[{context.request_id}] Request pipeline completed in {pipeline_duration:.2f}ms: "
+            f"[{context.request.id}] Request pipeline completed in {pipeline_duration:.2f}ms: "
             f"{context.request.method} {context.request.url_str} "
             f"{'→ ' + str(result.response.status_code) if result.response else '(no response)'}"
         )
@@ -660,7 +650,9 @@ class Client:
 
         # Create RequestContext
         context = RequestContext(
-            request=request, config=self.config, client_id=self._client_id, client=self
+            request=request,
+            config=self.config,
+            client=self,
         )
 
         # Store raise_for_status setting
@@ -676,12 +668,12 @@ class Client:
             timeout_value = kwargs["timeout"]
             context.request.config["timeout"] = timeout_value
             logger.debug(
-                f"[{context.request_id}] Using custom timeout: {timeout_value}"
+                f"[{context.request.id}] Using custom timeout: {timeout_value}"
             )
 
         # Log context creation
         logger.debug(
-            f"[{context.request_id}] Created request context: {method} {full_url_str} "
+            f"[{context.request.id}] Created request context: {method} {full_url_str} "
             f"(raise_for_status={final_raise_for_status})"
         )
 
@@ -718,7 +710,7 @@ class Client:
         request_method = context.request.method
         request_url = context.request.url_str
         logger.debug(
-            f"[{context.request_id}] Making HTTP request: {request_method} {request_url}"
+            f"[{context.request.id}] Making HTTP request: {request_method} {request_url}"
         )
 
         # Record request timing
@@ -739,7 +731,7 @@ class Client:
                     )
                 )
                 kwargs["timeout"] = request_timeout
-                logger.debug(f"[{context.request_id}] Using timeout: {timeout_info}")
+                logger.debug(f"[{context.request.id}] Using timeout: {timeout_info}")
 
             # Log request details in debug mode
             if logger.isEnabledFor(logging.DEBUG):
@@ -769,11 +761,11 @@ class Client:
 
                 if log_params:
                     logger.debug(
-                        f"[{context.request_id}] Request details: {log_params}"
+                        f"[{context.request.id}] Request details: {log_params}"
                     )
 
             # Execute the actual request
-            logger.debug(f"[{context.request_id}] Sending request to server...")
+            logger.debug(f"[{context.request.id}] Sending request to server...")
             httpx_response = await self._http_client.request(
                 context.request.method,
                 context.request.url_str,
@@ -786,13 +778,13 @@ class Client:
             # Calculate request duration
             request_duration = (time.monotonic() - request_start_time) * 1000
             logger.debug(
-                f"[{context.request_id}] Received response in {request_duration:.2f}ms: "
+                f"[{context.request.id}] Received response in {request_duration:.2f}ms: "
                 f"{httpx_response.status_code} {request_method} {request_url}"
             )
 
             # Convert httpx response to our Response model
             logger.debug(
-                f"[{context.request_id}] Converting response to internal format..."
+                f"[{context.request.id}] Converting response to internal format..."
             )
             context.response = self._create_response_from_httpx(httpx_response, context)
 
@@ -805,19 +797,17 @@ class Client:
             )
             content_type = context.response.headers.get("content-type", "unknown")
             logger.debug(
-                f"[{context.request_id}] Response details: "
+                f"[{context.request.id}] Response details: "
                 f"size={content_length} bytes, type={content_type}"
             )
 
             # Log response and check for errors
-            log_http_response(
-                context.request_id, context.error, context.metrics, context.response
-            )
+            log_http_response(context.request.id, context.error, context.response)
 
             # Check for error status codes
             if not context.response.is_success:
                 logger.debug(
-                    f"[{context.request_id}] Response indicates error status: {context.response.status_code}"
+                    f"[{context.request.id}] Response indicates error status: {context.response.status_code}"
                 )
 
             # Handle response error statuses
@@ -825,30 +815,30 @@ class Client:
 
             # Log successful response handling
             logger.debug(
-                f"[{context.request_id}] Response processing complete: {context.response.status_code}"
+                f"[{context.request.id}] Response processing complete: {context.response.status_code}"
             )
 
         except HTTPError as e:
             # Log error handling for our own exception types
             logger.debug(
-                f"[{context.request_id}] Handling rehttpx HTTPError: {type(e).__name__}: {str(e)}"
+                f"[{context.request.id}] Handling rehttpx HTTPError: {type(e).__name__}: {str(e)}"
             )
             self._handle_request_error(context, e, type(e).__name__)
 
         except httpx.HTTPError as e:
             # Log error handling for HTTPX library errors
             logger.debug(
-                f"[{context.request_id}] Handling httpx error: {type(e).__name__}: {str(e)}"
+                f"[{context.request.id}] Handling httpx error: {type(e).__name__}: {str(e)}"
             )
             context.error = self.error_handler.handle_exception(context.request, e)
             log_http_error(
-                context.request_id, context.request, context.error, type(e).__name__
+                context.request.id, context.request, context.error, type(e).__name__
             )
 
         except Exception as e:
             # Log unexpected errors
             logger.debug(
-                f"[{context.request_id}] Unexpected error during request: {type(e).__name__}: {str(e)}"
+                f"[{context.request.id}] Unexpected error during request: {type(e).__name__}: {str(e)}"
             )
             self._handle_unexpected_error(context, e)
 
@@ -856,7 +846,7 @@ class Client:
             # Log request completion with timing
             request_total_duration = (time.monotonic() - request_start_time) * 1000
             logger.debug(
-                f"[{context.request_id}] HTTP request processing completed in {request_total_duration:.2f}ms: "
+                f"[{context.request.id}] HTTP request processing completed in {request_total_duration:.2f}ms: "
                 f"{request_method} {request_url}"
             )
 
@@ -895,7 +885,7 @@ class Client:
             error_type: The type of error.
         """
         context.error = error
-        log_http_error(context.request_id, context.request, error, error_type)
+        log_http_error(context.request.id, context.request, error, error_type)
 
     def _handle_unexpected_error(
         self, context: RequestContext, error: Exception
@@ -913,7 +903,7 @@ class Client:
             original_error=error,
         )
         log_http_error(
-            context.request_id, context.request, context.error, "UnexpectedRequestError"
+            context.request.id, context.request, context.error, "UnexpectedRequestError"
         )
 
     def _convert_httpx_history(
@@ -963,7 +953,7 @@ class Client:
         """
         # Log the start of model parsing
         model_name = response_model.__name__
-        logger.debug(f"[{context.request_id}] Parsing response into {model_name} model")
+        logger.debug(f"[{context.request.id}] Parsing response into {model_name} model")
 
         # Get content info for logging
         content_length = (
@@ -990,12 +980,12 @@ class Client:
                 if content_length > preview_length:
                     content_preview += "..."
                 logger.debug(
-                    f"[{context.request_id}] Response content preview ({content_length} bytes): {content_preview}"
+                    f"[{context.request.id}] Response content preview ({content_length} bytes): {content_preview}"
                 )
             except Exception:
                 # Log binary content length
                 logger.debug(
-                    f"[{context.request_id}] Binary response content ({content_length} bytes)"
+                    f"[{context.request.id}] Binary response content ({content_length} bytes)"
                 )
 
         # Start validation timer
@@ -1010,7 +1000,7 @@ class Client:
             # Calculate and log validation duration
             validation_duration = (time.monotonic() - validation_start) * 1000
             logger.debug(
-                f"[{context.request_id}] Successfully parsed response into {model_name} "
+                f"[{context.request.id}] Successfully parsed response into {model_name} "
                 f"in {validation_duration:.2f}ms"
             )
 
@@ -1018,7 +1008,7 @@ class Client:
             # Calculate and log validation error duration
             validation_duration = (time.monotonic() - validation_start) * 1000
             logger.debug(
-                f"[{context.request_id}] Failed to parse response into {model_name} "
+                f"[{context.request.id}] Failed to parse response into {model_name} "
                 f"after {validation_duration:.2f}ms: {type(e).__name__}: {str(e)}"
             )
 
@@ -1032,13 +1022,13 @@ class Client:
             status_code = result.response.status_code if result.response else "N/A"
 
             logger.debug(
-                f"[{context.request_id}] Validation error details: type={error_type}, "
+                f"[{context.request.id}] Validation error details: type={error_type}, "
                 f"model={model_type}, status={status_code}"
             )
 
             # Log the full error through the logging module
             log_request_error(
-                context.request_id,
+                context.request.id,
                 context.request.url_str,
                 "ValidationError",
                 str(validation_error),  # Use the enhanced error message
@@ -1050,12 +1040,12 @@ class Client:
             )
             if raise_for_status:
                 logger.debug(
-                    f"[{context.request_id}] Raising validation error (raise_for_status=True)"
+                    f"[{context.request.id}] Raising validation error (raise_for_status=True)"
                 )
                 raise validation_error
             else:
                 logger.debug(
-                    f"[{context.request_id}] Storing validation error on result object (raise_for_status=False)"
+                    f"[{context.request.id}] Storing validation error on result object (raise_for_status=False)"
                 )
 
     def _create_validation_error(
@@ -1170,17 +1160,13 @@ class Client:
             return
 
         status_code = result.response.status_code
-        duration_ms = context.metrics.total_duration_ms or 0
+        duration_ms = 0
 
         # Log request completion
         redirect_info = ""
-        if context.metrics.redirect_count > 0:
-            redirect_info = f" [Redirects: {context.metrics.redirect_count}]"
 
-        # Only log the completion, don't interact with metrics collector here
-        # to avoid potential deadlocks with MetricsMiddleware
         log_request_complete(
-            context.request_id,
+            context.request.id,
             context.request.method,
             str(context.request.url),
             status_code,
@@ -1198,16 +1184,10 @@ class Client:
         Returns:
             Result object.
         """
-        # Calculate total duration if not already set
-        if context.metrics.total_duration_ms is None:
-            end_time = time.monotonic()
-            context.metrics.total_duration_ms = (end_time - context.start_time) * 1000
-
         return Result(
             request=context.request,
             response=context.response,
             error=context.error,
-            metrics=context.metrics,
         )
 
     # --- Convenience HTTP Methods ---
@@ -1498,92 +1478,6 @@ class Client:
                 return mw
         return None
 
-    async def export_metrics(
-        self, include_trends: bool = False, include_recent: bool = True
-    ) -> Dict[str, Any]:
-        """
-        Export the current metrics.
-
-        This method provides a convenient way to access the current metrics from
-        the client's metrics collector. If a metrics exporter was provided during
-        client initialization, it will be used to format the metrics; otherwise,
-        a temporary DictionaryExporter is created.
-
-        Args:
-            include_trends: Whether to include trend analysis across multiple time windows
-            include_recent: Whether to include recent metrics (last 5 minutes)
-
-        Returns:
-            Dictionary containing formatted metrics
-        """
-        # If we have a configured metrics exporter, use it
-        if self.metrics_exporter:
-            # Check if the exporter supports the include_trends/include_recent parameters
-            if hasattr(self.metrics_exporter, "export") and callable(
-                self.metrics_exporter.export
-            ):
-                # Check if the export method accepts the parameters we want to pass
-                from inspect import signature
-
-                sig = signature(self.metrics_exporter.export)
-
-                if (
-                    "include_trends" in sig.parameters
-                    and "include_recent" in sig.parameters
-                ):
-                    return await self.metrics_exporter.export(
-                        include_trends=include_trends, include_recent=include_recent
-                    )
-
-            # Fall back to basic export if parameters aren't supported
-            return await self.metrics_exporter.export()
-
-        # Create a temporary exporter if none configured
-        from ..metrics.dictionary_exporter import DictionaryExporter
-
-        temp_exporter = DictionaryExporter(self.metrics_collector)
-        return await temp_exporter.export(
-            include_trends=include_trends, include_recent=include_recent
-        )
-
-    async def get_metrics_summary(self) -> Dict[str, Any]:
-        """
-        Get a basic summary of current metrics.
-
-        This is a convenience method that returns the raw metrics summary
-        directly from the metrics collector without any additional formatting.
-
-        Returns:
-            Dictionary containing raw metrics summary
-        """
-        return await self.metrics_collector.get_summary()
-
-    async def get_metrics_trends(self) -> Dict[str, Any]:
-        """
-        Get metrics trends across multiple time windows.
-
-        This method provides trend analysis of metrics across various time
-        windows (1 minute, 5 minutes, 15 minutes, 1 hour by default) to help
-        identify patterns and changes in performance over time.
-
-        Returns:
-            Dictionary containing trend analysis data
-        """
-        return await self.metrics_collector.get_trends()
-
-    async def reset_metrics(self) -> None:
-        """
-        Reset all metrics to their initial state.
-
-        This method clears all accumulated metrics and resets the collection
-        to start from the current time. This can be useful for periodic reporting
-        or for isolating metrics between different test scenarios.
-
-        Note: This does not affect the configuration of the metrics collector,
-        only the collected data.
-        """
-        await self.metrics_collector.reset()
-
     async def close(self) -> None:
         """
         Close the underlying HTTP client transport and release resources.
@@ -1649,7 +1543,6 @@ class _MiddlewareFactory:
         self.client = client
         self.config = client.config
         self.client_id = client._client_id
-        self.metrics_collector = client.metrics_collector
 
     def create_middleware_chain(self) -> List[Middleware]:
         """
@@ -1660,10 +1553,6 @@ class _MiddlewareFactory:
         """
         # Middleware components in their execution order
         middleware_chain: List[Middleware] = []
-
-        # Create and add each middleware if enabled
-        # 1. Metrics middleware should always be first
-        middleware_chain.append(self._create_metrics_middleware())
 
         # 2. Add optional middleware based on configuration
         self._add_if_enabled(middleware_chain, self._create_cache_middleware)
@@ -1687,18 +1576,6 @@ class _MiddlewareFactory:
         middleware = middleware_creator()
         if middleware:
             middleware_chain.append(middleware)
-
-    def _create_metrics_middleware(self) -> MetricsMiddleware:
-        """
-        Create the metrics middleware instance.
-
-        Returns:
-            Configured MetricsMiddleware instance.
-        """
-        logger.debug("Creating metrics middleware")
-        return MetricsMiddleware(
-            config=self.config.metrics, metrics_collector=self.metrics_collector
-        )
 
     def _create_cache_middleware(self) -> Optional[CacheMiddleware]:
         """
