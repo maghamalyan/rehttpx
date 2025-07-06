@@ -38,7 +38,6 @@ from rehttpx.telemetry import (
     retry_wait_time_hist,
     retry_error_counter,
 )
-from ..middleware.logging import log_middleware_event
 
 logger = logging.getLogger("rehttpx")
 
@@ -115,24 +114,24 @@ class RetryMiddleware(CallableMiddleware):
                 retry_delay = self._retry.get_delay(attempt_number, e, context.response)
                 # Record wait time before next retry
                 retry_wait_time_hist.record(retry_delay * 1000)
-                log_middleware_event(
-                    request_id,
-                    "RetryMiddleware",
-                    "retry_scheduled",
-                    {
-                        "attempt_number": attempt_number,
-                        "url": str(context.request.url),
-                        "backoff_seconds": retry_delay,
-                        "status_on_failure": getattr(context.error, "status_code", None)
-                        if context.error
-                        else (
-                            context.response.status_code if context.response else None
-                        ),
-                        "error_on_failure": type(context.error).__name__
-                        if context.error
-                        else None,
-                    },
-                )
+                # log_middleware_event(
+                #     request_id,
+                #     "RetryMiddleware",
+                #     "retry_scheduled",
+                #     {
+                #         "attempt_number": attempt_number,
+                #         "url": str(context.request.url),
+                #         "backoff_seconds": retry_delay,
+                #         "status_on_failure": getattr(context.error, "status_code", None)
+                #         if context.error
+                #         else (
+                #             context.response.status_code if context.response else None
+                #         ),
+                #         "error_on_failure": type(context.error).__name__
+                #         if context.error
+                #         else None,
+                #     },
+                # )
                 logger.info(
                     f"[{request_id}] Waiting {retry_delay:.2f}s before next attempt (overall attempt {attempt_number + 1})."
                 )

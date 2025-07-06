@@ -8,11 +8,13 @@ appropriate components of the request in the key.
 
 import hashlib
 import json
-from typing import List, Optional
+from typing import List, Optional, TYPE_CHECKING
 
-from ...client import Request
 from .interface import CacheKeyBuilder
 from .config import KeyBuilderConfig
+
+if TYPE_CHECKING:
+    from rehttpx.request import Request
 
 
 class DefaultCacheKeyBuilder(CacheKeyBuilder):
@@ -41,7 +43,7 @@ class DefaultCacheKeyBuilder(CacheKeyBuilder):
         """
         self.config = config or KeyBuilderConfig()
 
-    def __call__(self, request: Request) -> str:
+    def __call__(self, request: "Request") -> str:
         """Generate a cache key for a request.
 
         Args:

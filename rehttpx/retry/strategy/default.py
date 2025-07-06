@@ -1,8 +1,8 @@
 from typing import Optional
 
 from ..config import RetryConfig
-from ...client.response import Response
-from ...errors.exceptions import HTTPError
+from rehttpx.response import Response
+from rehttpx.errors.exceptions import HTTPError
 from ..header_parser import RetryAfterHeaderParser
 from .interface import RetryStrategy, ShouldRetryResult
 

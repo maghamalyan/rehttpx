@@ -6,10 +6,12 @@ Strategies determine when a request is cacheable, calculate TTLs, and handle
 other caching policy decisions.
 """
 
-from typing import Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable, TYPE_CHECKING, Optional
 
-from ...client import Request, Response
-from ...middleware.context import RequestContext
+if TYPE_CHECKING:
+    from rehttpx.request import Request
+    from rehttpx.response import Response
+    from rehttpx.middleware.context import RequestContext
 
 
 @runtime_checkable
@@ -25,7 +27,7 @@ class CacheStrategy(Protocol):
     caching rules.
     """
 
-    def is_cacheable(self, context: RequestContext) -> bool:
+    def is_cacheable(self, context: "RequestContext") -> bool:
         """Determine if a request/response is cacheable.
 
         Args:
@@ -36,7 +38,7 @@ class CacheStrategy(Protocol):
         """
         ...
 
-    def get_cache_ttl(self, response: Response | None) -> int:
+    def get_cache_ttl(self, response: Optional["Response"]) -> int:
         """Calculate the time-to-live (TTL) for a cacheable response.
 
         Args:
@@ -47,7 +49,9 @@ class CacheStrategy(Protocol):
         """
         ...
 
-    def should_revalidate(self, request: Request, cached_response: Response) -> bool:
+    def should_revalidate(
+        self, request: "Request", cached_response: "Response"
+    ) -> bool:
         """Determine if a cached response needs revalidation before use.
 
         Args:

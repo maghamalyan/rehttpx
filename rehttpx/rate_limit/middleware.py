@@ -30,7 +30,6 @@ from rehttpx.telemetry import (
     rate_limit_limited_counter,
     rate_limit_wait_time_hist,
 )
-from ..middleware.logging import log_middleware_event
 from ..state.manager import StateScope
 
 logger = logging.getLogger("rehttpx")
@@ -87,16 +86,16 @@ class RateLimitMiddleware(CallableMiddleware):
         if wait_time > 0:
             wait_ms = wait_time * 1000
 
-            log_middleware_event(
-                context.request.id,
-                "RateLimitMiddleware",
-                "rate_limit",
-                {
-                    "url": context.request.url,
-                    "delay": wait_ms,
-                    "bucket": self.limiter.get_name(scope),
-                },
-            )
+            # log_middleware_event(
+            #     context.request.id,
+            #     "RateLimitMiddleware",
+            #     "rate_limit",
+            #     {
+            #         "url": context.request.url,
+            #         "delay": wait_ms,
+            #         "bucket": self.limiter.get_name(scope),
+            #     },
+            # )
 
             rate_limit_limited_counter.add(1)
             rate_limit_wait_time_hist.record(wait_ms)

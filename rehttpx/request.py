@@ -17,8 +17,10 @@ from httpx._types import (
     SyncByteStream,
 )
 
-from rehttpx import RetryConfig, CacheConfig, RateLimitConfig
-from rehttpx.serialization.serialization import serialize
+from .retry.config import RetryConfig
+from .cache.config import CacheConfig
+from .rate_limit.config import RateLimitConfig
+from .serialization.serialization import serialize
 
 URL_PARAMS = typing.Mapping[str, str | int | float]
 

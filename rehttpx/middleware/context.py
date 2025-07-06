@@ -3,11 +3,10 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
 
-from ..client.request import Request
-from ..client.response import Response
-
 if TYPE_CHECKING:
-    from ..client.client import ReClient
+    from rehttpx.request import Request
+    from rehttpx.response import Response
+    from rehttpx.client.client import ReClient
 
 
 @dataclass
@@ -62,7 +61,7 @@ class RequestContext:
 
     client: "ReClient"
 
-    request: Request = field(
+    request: "Request" = field(
         metadata={"description": "Original HTTP request being processed"}
     )
     start_time: float = field(
@@ -74,7 +73,7 @@ class RequestContext:
         metadata={"description": "Dictionary for middleware components to share data"},
     )
     # Fields populated during the request lifecycle
-    response: Optional[Response] = field(
+    response: Optional["Response"] = field(
         default=None,
         metadata={
             "description": "HTTP response object (populated after successful processing)",

@@ -12,12 +12,9 @@ This library provides a robust HTTP client with built-in middleware support for:
 It aims to simplify building resilient HTTP clients for high-volume API integrations.
 """
 
-# Core client
-from .client import ReClient
-
 # Models
-from .client.response import Response
-from .client.request import Request
+from .response import Response
+from .request import Request
 
 # Configuration
 from .cache.config import CacheConfig
@@ -82,6 +79,10 @@ from .rate_limit import RateLimiter, TokenBucketLimiter, RateLimitMiddleware
 
 # Cache
 from .cache import CacheBackend, CacheMiddleware
+
+# Core client
+from .client import ReClient
+
 
 __version__ = "0.1.0"
 

@@ -5,7 +5,7 @@ This module defines protocols and implementations for caching strategies,
 allowing customizable caching behaviors through a strategy pattern.
 """
 
-from .interface import CacheStrategy
 from .default import DefaultCacheStrategy
+from .interface import CacheStrategy
 
 __all__ = ["CacheStrategy", "DefaultCacheStrategy"]

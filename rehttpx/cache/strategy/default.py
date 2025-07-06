@@ -8,12 +8,16 @@ It implements the CacheStrategy protocol with simplified caching rules.
 
 import logging
 import re
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
-from ...client import Request, Response
-from ...middleware.context import RequestContext
 from .interface import CacheStrategy
 from .config import CacheStrategyConfig
+
+if TYPE_CHECKING:
+    from rehttpx.request import Request
+    from rehttpx.response import Response
+    from rehttpx.middleware.context import RequestContext
+
 
 logger = logging.getLogger("rehttpx")
 
@@ -45,7 +49,7 @@ class DefaultCacheStrategy(CacheStrategy):
             re.compile(pattern) for pattern in self.config.excluded_paths
         ]
 
-    def is_cacheable(self, context: RequestContext) -> bool:
+    def is_cacheable(self, context: "RequestContext") -> bool:
         """Determine if a request/response is cacheable.
 
         Uses simplified caching rules:
@@ -116,7 +120,7 @@ class DefaultCacheStrategy(CacheStrategy):
         # If we made it here, the request/response is cacheable
         return True
 
-    def get_cache_ttl(self, response: Response | None) -> int:
+    def get_cache_ttl(self, response: Optional["Response"]) -> int:
         """Calculate the time-to-live for a response.
 
         This simplified implementation always uses the configured default TTL
@@ -132,7 +136,9 @@ class DefaultCacheStrategy(CacheStrategy):
         logger.debug(f"Using default TTL: {self.config.default_ttl}s")
         return self.config.default_ttl
 
-    def should_revalidate(self, request: Request, cached_response: Response) -> bool:
+    def should_revalidate(
+        self, request: "Request", cached_response: "Response"
+    ) -> bool:
         """Determine if a cached response needs revalidation.
 
         This simplified implementation always returns False, indicating

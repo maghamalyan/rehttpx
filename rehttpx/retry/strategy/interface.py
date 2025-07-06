@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import runtime_checkable, Protocol
 
-from ...client.response import Response
+from rehttpx.response import Response
 
 
 @dataclass

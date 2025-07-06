@@ -38,8 +38,8 @@ from httpx._types import (
     URLTypes,
 )
 
-from .request import Request, URL_PARAMS
-from .response import Response
+from ..request import Request, URL_PARAMS
+from ..response import Response
 from .. import (
     RetryConfig,
     CacheConfig,

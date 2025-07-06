@@ -10,7 +10,6 @@ import logging
 from pickle import loads, dumps
 from typing import Awaitable, Callable
 
-import rehttpx.middleware.logging
 from ..middleware.context import RequestContext
 from .config import CacheConfig
 from rehttpx.telemetry import (
@@ -115,19 +114,19 @@ class CacheMiddleware:
             context.response = response
 
             # Log cache hit
-            rehttpx.middleware.logging.log_middleware_event(
-                context.request.id,
-                "CacheMiddleware",
-                "cache_hit",
-                {
-                    "url": context.request.url,
-                    "key": cache_key,
-                    "status_code": response.status_code,
-                    "content_length": len(response.content)
-                    if hasattr(response, "content") and response.content
-                    else 0,
-                },
-            )
+            # rehttpx.middleware.logging.log_middleware_event(
+            #     context.request.id,
+            #     "CacheMiddleware",
+            #     "cache_hit",
+            #     {
+            #         "url": context.request.url,
+            #         "key": cache_key,
+            #         "status_code": response.status_code,
+            #         "content_length": len(response.content)
+            #         if hasattr(response, "content") and response.content
+            #         else 0,
+            #     },
+            # )
 
             cache_hit_counter.add(1)
             return context

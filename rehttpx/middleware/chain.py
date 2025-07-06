@@ -1,7 +1,8 @@
 import logging
 from typing import Optional, List, Union, cast, Callable, Awaitable
 
-from rehttpx import Middleware, LifecycleMiddleware, RequestContext
+from .interface import Middleware, LifecycleMiddleware
+from .context import RequestContext
 
 logger = logging.getLogger("rehttpx.client")
 
@@ -157,7 +158,7 @@ class MiddlewareChain:
     async def invoke(
         self,
         context: RequestContext,
-        next: Callable[[RequestContext], Awaitable[RequestContext]],
+        next: Callable[["RequestContext"], Awaitable["RequestContext"]],
     ) -> RequestContext:
         """Process a request context through the middleware chain.
 
@@ -179,7 +180,7 @@ class MiddlewareChain:
             return await next(context)
 
         # Create a function to process the middleware chain
-        async def process_chain(index: int, ctx: RequestContext) -> RequestContext:
+        async def process_chain(index: int, ctx: "RequestContext") -> "RequestContext":
             if index >= len(self._middleware):
                 # End of chain reached, return the context
                 return await next(ctx)
@@ -188,7 +189,7 @@ class MiddlewareChain:
             current = self._middleware[index]
 
             # Create a function to call the next middleware
-            async def call_next(next_ctx: RequestContext) -> RequestContext:
+            async def call_next(next_ctx: "RequestContext") -> "RequestContext":
                 return await process_chain(index + 1, next_ctx)
 
             # Call the current middleware with the context and next function

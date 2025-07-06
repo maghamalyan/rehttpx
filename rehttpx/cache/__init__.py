@@ -15,13 +15,13 @@ easy customization and extension.
 """
 
 from .backend import CacheBackend
-from .middleware import CacheMiddleware
 from .config import CacheConfig
 from .backend.config import (
     MemoryCacheBackendConfig,
     RedisCacheBackendConfig,
     RedisConnectionConfig,
 )
+from .middleware import CacheMiddleware
 
 __all__ = [
     "CacheBackend",

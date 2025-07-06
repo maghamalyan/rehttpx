@@ -5,9 +5,10 @@ This module defines the protocol interface that all cache key builders must impl
 Key builders are responsible for generating a unique key for caching based on a request.
 """
 
-from typing import Protocol, runtime_checkable
+from typing import Protocol, runtime_checkable, TYPE_CHECKING
 
-from ...client import Request
+if TYPE_CHECKING:
+    from rehttpx.request import Request
 
 
 @runtime_checkable
@@ -23,7 +24,7 @@ class CacheKeyBuilder(Protocol):
     using different hashing algorithms.
     """
 
-    def __call__(self, request: Request) -> str:
+    def __call__(self, request: "Request") -> str:
         """Generate a cache key for a request.
 
         Args:

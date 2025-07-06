@@ -13,7 +13,7 @@ main component that:
 - Enables standardized error handling throughout the library
 """
 
-from typing import Type, Dict, Any
+from typing import Type, Dict, Any, TYPE_CHECKING
 
 import httpx
 
@@ -70,11 +70,13 @@ from .exceptions import (
     WriteError,
     CloseError,
 )
-from ..client.request import Request
-from ..client.response import Response
+
+if TYPE_CHECKING:
+    from rehttpx.request import Request
+    from rehttpx.response import Response
 
 
-def handle_response(response: Response) -> None:
+def handle_response(response: "Response") -> None:
     """
     Check a response for HTTP errors and raise appropriate exceptions.
 
@@ -198,7 +200,7 @@ def handle_response(response: Response) -> None:
     raise exception_cls(message=message, request=req, response=response)
 
 
-def handle_exception(request: Request, exc: Exception) -> HTTPError:
+def handle_exception(request: "Request", exc: Exception) -> HTTPError:
     """
     Convert transport exceptions to our library's exception types using the new hierarchy.
     """

@@ -5,8 +5,8 @@ import typing
 
 import httpx
 
-from ..errors.handler import handle_response
-from ..serialization.serialization import deserialize, ModelType
+from .errors.handler import handle_response
+from .serialization.serialization import deserialize, ModelType
 
 if typing.TYPE_CHECKING:
     from .request import Request

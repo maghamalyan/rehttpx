@@ -15,7 +15,7 @@ from .key_builder import (
     KeyBuilderConfig,
 )
 from .key_builder.factory import from_config as key_builder_from_config
-from .strategy import CacheStrategy
+from .strategy.interface import CacheStrategy
 from .strategy.config import CacheStrategyConfig
 from .strategy.factory import from_config as strategy_from_config
 from .backend.config import MemoryCacheBackendConfig

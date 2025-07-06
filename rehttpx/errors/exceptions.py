@@ -13,8 +13,8 @@ from typing import Any, Dict, Optional
 import httpx
 
 if typing.TYPE_CHECKING:
-    from rehttpx.client.request import Request
-    from rehttpx.client.response import Response
+    from rehttpx.request import Request
+    from rehttpx.response import Response
 
 __all__ = [
     "HTTPError",
