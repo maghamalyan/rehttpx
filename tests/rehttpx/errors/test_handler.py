@@ -1,7 +1,7 @@
 import pytest
 import httpx
 
-from rehttpx.errors.handler import ErrorHandler
+from rehttpx.errors.handler import handle_response, handle_exception
 from rehttpx.errors.exceptions import (
     # Base exceptions
     HTTPError,
@@ -46,14 +46,10 @@ from rehttpx.errors.exceptions import (
     HttpConnectionError,
     # Simplified models for error handling
 )
-from rehttpx.client import Response, Request
+from rehttpx.request import Request
+from rehttpx.response import Response
 
 # --- Fixtures ---
-
-
-@pytest.fixture
-def error_handler():
-    return ErrorHandler()
 
 
 @pytest.fixture
@@ -105,20 +101,22 @@ def sample_request():
         (600, HTTPError),  # Unknown range (falls back to base HTTPError)
     ],
 )
-def test_handle_response(error_handler, status_code, expected_exception_type):
+def test_handle_response(status_code, expected_exception_type):
     """Test mapping of response status codes to exceptions."""
     request = Request(method="GET", url="http://example.com")
 
     # For valid status codes, use the Response model
-    response = Response(status_code=status_code, content=b"data", request=request)
+    response = Response(
+        httpx.Response(status_code=status_code, content=b"data", request=request)
+    )
 
     if expected_exception_type is None:
         # Assert no exception is raised for success codes
-        error_handler.handle_response(response)
+        handle_response(response)
     else:
         # Assert the correct exception is raised
         with pytest.raises(expected_exception_type) as excinfo:
-            error_handler.handle_response(response)
+            handle_response(response)
 
         # Compare string representations, stripping trailing '/' for consistency
         assert str(excinfo.value.request.url).rstrip("/") == str(request.url).rstrip(
@@ -136,47 +134,47 @@ def test_handle_response(error_handler, status_code, expected_exception_type):
         (
             httpx.ConnectTimeout("connect timeout"),
             ConnectTimeoutError,
-            "Connection timed out",
+            "connect timeout",
         ),
-        (httpx.ReadTimeout("read timeout"), ReadTimeoutError, "Read timed out"),
-        (httpx.WriteTimeout("write timeout"), WriteTimeoutError, "Write timed out"),
+        (httpx.ReadTimeout("read timeout"), ReadTimeoutError, "read timeout"),
+        (httpx.WriteTimeout("write timeout"), WriteTimeoutError, "write timeout"),
         (
             httpx.PoolTimeout("pool timeout"),
             RequestTimeoutError,
-            "Request timed out",
+            "pool timeout",
         ),  # PoolTimeout maps to RequestTimeoutError
         (
             httpx.TimeoutException("general timeout"),
             RequestTimeoutError,
-            "Request timed out",
+            "general timeout",
         ),  # General timeout
-        (httpx.ConnectError("connect error"), HttpConnectionError, "Connection error"),
+        (httpx.ConnectError("connect error"), HttpConnectionError, "connect error"),
         (
             httpx.ReadError("read error"),
             NetworkError,
-            "Network Error",
+            "read error",
         ),  # ReadError maps to NetworkError
         (
             httpx.WriteError("write error"),
             NetworkError,
-            "Network Error",
+            "write error",
         ),  # WriteError maps to NetworkError
         (
             httpx.NetworkError("network error"),
             NetworkError,
-            "Network Error",
+            "network error",
         ),  # General NetworkError
         # Test case for unknown exceptions mapping to base HTTPError
         (ValueError("Some other error"), HTTPError, "Some other error"),
     ],
 )
 def test_handle_exception(
-    error_handler, original_exception, expected_exception_type, expected_message_part
+    original_exception, expected_exception_type, expected_message_part
 ):
     """Test mapping of various exceptions to HTTPError subclasses."""
     # Mock httpx.Request needed for handle_exception
     mock_httpx_request = httpx.Request(method="GET", url="http://example.com")
-    result = error_handler.handle_exception(mock_httpx_request, original_exception)
+    result = handle_exception(mock_httpx_request, original_exception)
 
     assert isinstance(result, expected_exception_type)
     # For base HTTPError on unknown exceptions, message is the original exception string

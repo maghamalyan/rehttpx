@@ -1,14 +1,15 @@
+import httpx
 import pytest
 from unittest.mock import AsyncMock, patch
 
-from rehttpx import Client
+from rehttpx.client import ReClient
 from rehttpx.retry.middleware import RetryMiddleware
 from rehttpx.retry.config import RetryConfig
 from rehttpx.retry.strategy.default import DefaultRetryStrategy
 from rehttpx.errors import HTTPError, RequestTimeoutError, RetryLimitExceeded
-from rehttpx.client import Response, Request
+from rehttpx.request import Request
+from rehttpx.response import Response
 from rehttpx.middleware.context import RequestContext
-from rehttpx.config import ClientConfig
 
 from rehttpx.retry.strategy.interface import ShouldRetryResult
 
@@ -31,7 +32,7 @@ def retry_middleware(retry_config):
 @pytest.fixture
 def mock_context():
     ctx = RequestContext(
-        client=Client(config=ClientConfig(base_url="http://example.com")),
+        client=ReClient(base_url="http://example.com"),
         request=Request(method="GET", url="http://example.com"),
     )
     return ctx
@@ -40,7 +41,9 @@ def mock_context():
 def mock_response(status_code, headers=None, request=None):
     if headers is None:
         headers = {}
-    return Response(status_code=status_code, headers=headers, request=request)
+    return Response(
+        httpx.Response(status_code=status_code, headers=headers, request=request)
+    )
 
 
 @pytest.mark.asyncio
@@ -60,7 +63,9 @@ async def test_successful_retry(async_sleep, mock_context, retry_config):
     middleware = RetryMiddleware(retry_config)
     error_to_raise = HTTPError(
         message="Temporary Server Error",
-        response=Response(status_code=503, request=mock_context.request),
+        response=Response(
+            httpx.Response(status_code=503, request=mock_context.request)
+        ),
         request=mock_context.request,
     )
     success_response = RequestContext(

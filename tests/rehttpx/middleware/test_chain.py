@@ -4,30 +4,21 @@ import pytest
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
-from rehttpx import Client
+from rehttpx import ReClient
 from rehttpx.middleware.chain import MiddlewareChain
 from rehttpx.middleware.interface import LifecycleMiddleware
 from rehttpx.middleware.context import RequestContext
-from rehttpx.client import Request
-from rehttpx.config import ClientConfig
+from rehttpx.request import Request
 
 
 # --- Fixtures ---
+@pytest.fixture
+def client():
+    return ReClient(base_url="http://example.com/")
 
 
 @pytest.fixture
-def client_config():
-    """Create a client config for testing."""
-    return ClientConfig(base_url="http://example.com/")
-
-
-@pytest.fixture
-def client(client_config):
-    return Client(config=client_config)
-
-
-@pytest.fixture
-def request_context(client_config, client):
+def request_context(client):
     """Create a basic request context for testing."""
     request = Request(method="GET", url="http://example.com/test")
     return RequestContext(request=request, client=client)
@@ -139,7 +130,10 @@ def test_middleware_chain_init_empty():
     assert chain.middleware == []
 
 
-def test_middleware_chain_init_with_middleware(simple_middleware, lifecycle_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_init_with_middleware(
+    simple_middleware, lifecycle_middleware
+):
     """Test initializing a middleware chain with middleware."""
     middleware_list = [simple_middleware, lifecycle_middleware]
     chain = MiddlewareChain(middleware_list)
@@ -149,48 +143,49 @@ def test_middleware_chain_init_with_middleware(simple_middleware, lifecycle_midd
     assert chain[1] == lifecycle_middleware
 
 
-def test_middleware_chain_use(simple_middleware, lifecycle_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_use(simple_middleware, lifecycle_middleware):
     """Test adding middleware to the chain with use method."""
     chain = MiddlewareChain()
     assert len(chain) == 0
 
     # Add the first middleware
-    result = chain.use(simple_middleware)
+    result = await chain.use(simple_middleware)
     assert len(chain) == 1
     assert chain[0] == simple_middleware
     assert result is chain  # Should return self for chaining
 
     # Add another middleware
-    chain.use(lifecycle_middleware)
+    await chain.use(lifecycle_middleware)
     assert len(chain) == 2
     assert chain[0] == simple_middleware
     assert chain[1] == lifecycle_middleware
 
 
-def test_middleware_chain_append(simple_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_append(simple_middleware):
     """Test adding middleware to the chain with append method."""
     chain = MiddlewareChain()
     assert len(chain) == 0
 
     # Add middleware with append
-    result = chain.append(simple_middleware)
+    result = await chain.append(simple_middleware)
     assert len(chain) == 1
     assert chain[0] == simple_middleware
     assert result is chain  # Should return self for chaining
 
 
-def test_middleware_chain_method_chaining(
+@pytest.mark.asyncio
+async def test_middleware_chain_method_chaining(
     simple_middleware, lifecycle_middleware, counting_middleware
 ):
     """Test method chaining with the middleware chain."""
     chain = MiddlewareChain()
 
     # Chain multiple methods
-    result = (
-        chain.use(simple_middleware)
-        .append(lifecycle_middleware)
-        .use(counting_middleware[0])
-    )
+    result = await (
+        await (await chain.use(simple_middleware)).append(lifecycle_middleware)
+    ).use(counting_middleware[0])
 
     assert len(chain) == 3
     assert chain[0] == simple_middleware
@@ -199,20 +194,21 @@ def test_middleware_chain_method_chaining(
     assert result is chain
 
 
-def test_middleware_chain_insert(simple_middleware, lifecycle_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_insert(simple_middleware, lifecycle_middleware):
     """Test inserting middleware at a specific position."""
     chain = MiddlewareChain([simple_middleware])
     assert len(chain) == 1
 
     # Insert at the beginning
-    chain.insert(0, lifecycle_middleware)
+    await chain.insert(0, lifecycle_middleware)
     assert len(chain) == 2
     assert chain[0] == lifecycle_middleware
     assert chain[1] == simple_middleware
 
     # Insert in the middle
     mock_middleware = AsyncMock()
-    chain.insert(1, mock_middleware)
+    await chain.insert(1, mock_middleware)
     assert len(chain) == 3
     assert chain[0] == lifecycle_middleware
     assert chain[1] == mock_middleware
@@ -220,62 +216,70 @@ def test_middleware_chain_insert(simple_middleware, lifecycle_middleware):
 
     # Insert at the end
     final_middleware = AsyncMock()
-    chain.insert(3, final_middleware)
+    await chain.insert(3, final_middleware)
     assert len(chain) == 4
     assert chain[3] == final_middleware
 
 
-def test_middleware_chain_insert_invalid_index(simple_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_insert_invalid_index(simple_middleware):
     """Test inserting middleware with an invalid index."""
     chain = MiddlewareChain([simple_middleware])
 
     # Index too low
     with pytest.raises(IndexError, match="Index -1 out of range"):
-        chain.insert(-1, AsyncMock())
+        await chain.insert(-1, AsyncMock())
 
     # Index too high
     with pytest.raises(IndexError, match="Index 2 out of range"):
-        chain.insert(2, AsyncMock())  # Only valid indices are 0 and 1
+        await chain.insert(2, AsyncMock())  # Only valid indices are 0 and 1
 
 
-def test_middleware_chain_remove_by_index(simple_middleware, lifecycle_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_remove_by_index(
+    simple_middleware, lifecycle_middleware
+):
     """Test removing middleware by index."""
     chain = MiddlewareChain([simple_middleware, lifecycle_middleware])
     assert len(chain) == 2
 
     # Remove the first middleware
-    chain.remove(0)
+    await chain.remove(0)
     assert len(chain) == 1
     assert chain[0] == lifecycle_middleware
 
 
-def test_middleware_chain_remove_by_reference(simple_middleware, lifecycle_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_remove_by_reference(
+    simple_middleware, lifecycle_middleware
+):
     """Test removing middleware by reference."""
     chain = MiddlewareChain([simple_middleware, lifecycle_middleware])
     assert len(chain) == 2
 
     # Remove by reference
-    chain.remove(simple_middleware)
+    await chain.remove(simple_middleware)
     assert len(chain) == 1
     assert chain[0] == lifecycle_middleware
 
     # Trying to remove a middleware not in the chain
     other_middleware = AsyncMock()
     with pytest.raises(ValueError, match="Middleware not found in the chain"):
-        chain.remove(other_middleware)
+        await chain.remove(other_middleware)
 
 
-def test_middleware_chain_remove_invalid_index(simple_middleware):
+@pytest.mark.asyncio
+async def test_middleware_chain_remove_invalid_index(simple_middleware):
     """Test removing middleware with an invalid index."""
     chain = MiddlewareChain([simple_middleware])
 
     # Index too low
     with pytest.raises(IndexError, match="Index -1 out of range"):
-        chain.remove(-1)
+        await chain.remove(-1)
 
     # Index too high
     with pytest.raises(IndexError, match="Index 1 out of range"):
-        chain.remove(1)
+        await chain.remove(1)
 
 
 @pytest.mark.asyncio
@@ -284,20 +288,16 @@ async def test_middleware_chain_initialize(lifecycle_middleware, counting_middle
     middleware_list = [lifecycle_middleware] + counting_middleware
     chain = MiddlewareChain(middleware_list)
 
-    # Define configuration
-    config = {"key": "value", "timeout": 30}
-
     # Not initialized yet
     assert not lifecycle_middleware.initialized
     for mw in counting_middleware:
         assert not mw.initialize_called
 
     # Initialize the chain
-    await chain.initialize(config)
+    await chain.initialize()
 
     # Check that all middleware were initialized
     assert lifecycle_middleware.initialized
-    assert lifecycle_middleware.config == config
     for mw in counting_middleware:
         assert mw.initialize_called
 
@@ -313,7 +313,7 @@ async def test_middleware_chain_initialize_error(lifecycle_middleware):
 
     # Initialize should raise the error
     with pytest.raises(ValueError, match="Init error"):
-        await chain.initialize({"key": "value"})
+        await chain.initialize()
 
     # First middleware should be initialized
     assert lifecycle_middleware.initialized
@@ -322,16 +322,20 @@ async def test_middleware_chain_initialize_error(lifecycle_middleware):
     assert lifecycle_middleware.shutdown_called
 
 
+async def default_next(context):
+    return context
+
+
 @pytest.mark.asyncio
 async def test_middleware_chain_invoke_empty(request_context):
     """Test invoking an empty middleware chain."""
     chain = MiddlewareChain()
 
     # Initialize the chain
-    await chain.initialize({})
+    await chain.initialize()
 
     # Invoke the chain with a context
-    result = await chain.invoke(request_context)
+    result = await chain.invoke(request_context, default_next)
 
     # Result should be the original context, unmodified
     assert result is request_context
@@ -343,10 +347,10 @@ async def test_middleware_chain_invoke_single(request_context, simple_middleware
     chain = MiddlewareChain([simple_middleware])
 
     # Initialize the chain
-    await chain.initialize({})
+    await chain.initialize()
 
     # Invoke the chain with a context
-    result = await chain.invoke(request_context)
+    result = await chain.invoke(request_context, default_next)
 
     # Result should have markers from the middleware
     assert "middleware_calls" in result.custom_data
@@ -362,10 +366,10 @@ async def test_middleware_chain_invoke_multiple(
     chain = MiddlewareChain(middleware_list)
 
     # Initialize the chain
-    await chain.initialize({"key": "value"})
+    await chain.initialize()
 
     # Invoke the chain with a context
-    result = await chain.invoke(request_context)
+    result = await chain.invoke(request_context, default_next)
 
     # Result should have markers from all middleware in the correct order
     # The order should be: first middleware processes request, then the next,
@@ -391,7 +395,6 @@ async def test_middleware_chain_invoke_multiple(
 
     # Verify the specific lifecycle middleware properties
     assert result.custom_data["lifecycle_initialized"] is True
-    assert result.custom_data["lifecycle_config"] == {"key": "value"}
 
     # Verify call counts
     for mw in counting_middleware:
@@ -406,11 +409,11 @@ async def test_middleware_chain_invoke_error(
     chain = MiddlewareChain([simple_middleware, error_middleware])
 
     # Initialize the chain
-    await chain.initialize({})
+    await chain.initialize()
 
     # Invoking should raise the error from the middleware
     with pytest.raises(ValueError, match="Test error"):
-        await chain.invoke(request_context)
+        await chain.invoke(request_context, default_next)
 
     # The context should have been processed by the first middleware
     # but not completed since an error occurred
@@ -432,7 +435,7 @@ async def test_middleware_chain_shutdown(lifecycle_middleware, counting_middlewa
     chain = MiddlewareChain(middleware_list)
 
     # Initialize first
-    await chain.initialize({})
+    await chain.initialize()
 
     # None should be shut down yet
     assert not lifecycle_middleware.shutdown_called
@@ -464,7 +467,7 @@ async def test_middleware_chain_shutdown_error():
     chain = MiddlewareChain([mw1, mw2, mw3])
 
     # Initialize the chain
-    await chain.initialize({})
+    await chain.initialize()
 
     # Shutdown should not raise, even if a middleware raises
     await chain.shutdown()
@@ -488,10 +491,10 @@ async def test_middleware_chain_remove_lifecycle_middleware():
     chain = MiddlewareChain([mw1, mw2])
 
     # Initialize the chain
-    await chain.initialize({})
+    await chain.initialize()
 
     # Remove a middleware
-    chain.remove(mw1)
+    await chain.remove(mw1)
 
     # Should create a task to shut down the removed middleware
     mw1.shutdown.assert_called_once()
@@ -502,13 +505,13 @@ async def test_middleware_chain_remove_lifecycle_middleware():
 
 #
 @pytest.mark.asyncio
-async def test_middleware_chain_concurrency(client_config, counting_middleware, client):
+async def test_middleware_chain_concurrency(counting_middleware, client):
     """Test invoking the chain concurrently."""
     # Use multiple counting middleware
     chain = MiddlewareChain(counting_middleware)
 
     # Initialize the chain
-    await chain.initialize({})
+    await chain.initialize()
 
     # Create multiple contexts
     contexts = [
@@ -521,7 +524,7 @@ async def test_middleware_chain_concurrency(client_config, counting_middleware, 
 
     try:
         # Invoke the chain with multiple contexts concurrently
-        tasks = [chain.invoke(ctx) for ctx in contexts]
+        tasks = [chain.invoke(ctx, default_next) for ctx in contexts]
         results = await asyncio.gather(*tasks)
 
         # Each middleware should have been called once for each context

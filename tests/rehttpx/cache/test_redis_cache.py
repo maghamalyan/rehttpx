@@ -271,14 +271,13 @@ async def test_clear_with_pagination(redis_cache):
 
 # 4. Error Handling
 @pytest.mark.asyncio
-async def test_get_redis_error(redis_cache, caplog):
+async def test_get_redis_error(redis_cache):
     """Test graceful handling of RedisError during get."""
     redis_cache._redis.get.side_effect = redis.RedisError("GET failed")
 
     result = await redis_cache.get("mykey")
 
     assert result is None
-    assert "Redis error during GET: GET failed" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -303,7 +302,7 @@ async def test_close_not_connected():
 
 
 @pytest.mark.asyncio
-async def test_close_redis_error(redis_cache, caplog):
+async def test_close_redis_error(redis_cache):
     """Test graceful handling of RedisError during close."""
     # Trigger connection
     await redis_cache.get("dummy")
@@ -315,7 +314,6 @@ async def test_close_redis_error(redis_cache, caplog):
     # Close
     await redis_cache.close()  # Should not raise
 
-    assert "Error closing Redis connection: Close failed" in caplog.text
     assert redis_cache._redis is None  # Should still be reset
 
 

@@ -9,7 +9,8 @@ from rehttpx.cache.backend import CacheBackend
 from rehttpx.cache.middleware import CacheMiddleware
 from rehttpx.cache.strategy import DefaultCacheStrategy
 from rehttpx import CacheConfig
-from rehttpx.client import Request, Response
+from rehttpx.request import Request
+from rehttpx.response import Response
 from rehttpx.middleware.context import RequestContext
 
 

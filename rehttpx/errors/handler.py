@@ -13,7 +13,7 @@ main component that:
 - Enables standardized error handling throughout the library
 """
 
-from typing import Type, Dict, Any, TYPE_CHECKING
+from typing import Type, TYPE_CHECKING, Dict, Any
 
 import httpx
 
@@ -205,7 +205,6 @@ def handle_exception(request: "Request", exc: Exception) -> HTTPError:
     Convert transport exceptions to our library's exception types using the new hierarchy.
     """
     exception_cls: Type[HTTPError]
-    kwargs: Dict[str, Any] = {}
 
     # Map new hierarchy
     if isinstance(exc, httpx.ConnectTimeout):
@@ -232,6 +231,6 @@ def handle_exception(request: "Request", exc: Exception) -> HTTPError:
         return exc
     else:
         exception_cls = HTTPError
-        kwargs = {"message": str(exc)}
+    kwargs: Dict[str, Any] = {"message": str(exc)}
 
     return exception_cls(request=request, original_error=exc, response=None, **kwargs)

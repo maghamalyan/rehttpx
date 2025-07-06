@@ -147,7 +147,7 @@ class HTTPError(httpx.HTTPError):
         parts = [self.message]
         if self.status_code:
             parts.append(f"Status: {self.status_code}")
-        if self.request:
+        if self._request:
             parts.append(f"URL: {self.request.url}")
         if self.details:
             parts.append(
@@ -496,7 +496,7 @@ class RetryLimitExceeded(RequestError):
         return False
 
 
-class TokenBucketError(RateLimitError):
+class TokenBucketError(Exception):
     def __init__(
         self,
         message: str = "Token bucket rate limit exceeded",
@@ -506,17 +506,7 @@ class TokenBucketError(RateLimitError):
         max_tokens: Optional[int] = None,
         **kwargs,
     ):
-        details = kwargs.get("details", {})
-        if wait_time is not None:
-            details["wait_time"] = wait_time
-        if bucket_name is not None:
-            details["bucket_name"] = bucket_name
-        if rate is not None:
-            details["rate"] = rate
-        if max_tokens is not None:
-            details["max_tokens"] = max_tokens
-        kwargs["details"] = details
-        super().__init__(message, **kwargs)
+        super().__init__(message)
         self.wait_time, self.bucket_name, self.rate, self.max_tokens = (
             wait_time,
             bucket_name,

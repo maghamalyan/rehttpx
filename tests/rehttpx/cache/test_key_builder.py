@@ -4,7 +4,7 @@ Tests for the cache key builder implementation.
 This module contains tests for the cache key builder protocol and implementations.
 """
 
-from rehttpx.client import Request
+from rehttpx.request import Request
 from rehttpx.cache.key_builder import (
     CacheKeyBuilder,
     DefaultCacheKeyBuilder,
