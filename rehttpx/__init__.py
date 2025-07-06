@@ -13,11 +13,10 @@ It aims to simplify building resilient HTTP clients for high-volume API integrat
 """
 
 # Core client
-from .client import Client
+from .client import ReClient
 
 # Models
 from .models import RequestMetrics
-from .client.result import Result
 from .client.response import Response
 from .client.request import Request
 
@@ -49,7 +48,6 @@ from .errors import (
     RateLimitError,
     CacheError,
     RetryLimitExceeded,
-    ErrorHandler,
     # More specific client errors
     BadRequestError,
     UnauthorizedError,
@@ -94,8 +92,7 @@ __version__ = "0.1.0"
 
 __all__ = [
     # Core
-    "Client",
-    "Result",
+    "ReClient",
     "Response",
     "Request",
     "__version__",
@@ -123,7 +120,6 @@ __all__ = [
     "RateLimitError",
     "CacheError",
     "RetryLimitExceeded",
-    "ErrorHandler",
     "RedirectionError",
     # Errors - Specific client errors
     "BadRequestError",

@@ -1,46 +1,12 @@
-"""
-Middleware chain for managing middleware components.
-
-This module provides the MiddlewareChain class for managing the sequence of
-middleware components that process HTTP requests and responses. It supports
-adding, removing, and invoking middleware in a specific order, and handles
-initialization and shutdown of middleware components.
-
-The middleware chain is a key part of the request processing pipeline, allowing
-for modular, composable behavior where each middleware can modify the request
-context before and after the actual HTTP request is made.
-"""
-
-import asyncio
 import logging
-import time
-from typing import Any, Dict, List, Optional, Union, cast
+from typing import Optional, List, Union, cast, Callable, Awaitable
 
-from .interface import Middleware, LifecycleMiddleware
-from .context import RequestContext
+from rehttpx import Middleware, LifecycleMiddleware, RequestContext
 
-logger = logging.getLogger("rehttpx")
+logger = logging.getLogger("rehttpx.client")
 
 
 class MiddlewareChain:
-    """Chain of middleware components for request processing.
-
-    The MiddlewareChain manages the ordered sequence of middleware components
-    that process HTTP requests and responses. It supports adding, removing, and
-    invoking middleware in a specific order, with proper initialization and
-    cleanup of resources.
-
-    Middleware can be added to the chain in various ways:
-    - At initialization with a list of middleware
-    - Using the `use` method to add middleware to the end of the chain
-    - Using the `append` method as an alias for `use`
-    - Using the `insert` method to add middleware at a specific position
-
-    The chain can process requests through all middleware components in sequence,
-    with each middleware having the ability to modify the request context or
-    short-circuit the chain.
-    """
-
     def __init__(self, middleware: Optional[List[Middleware]] = None):
         """Initialize the middleware chain.
 
@@ -49,8 +15,6 @@ class MiddlewareChain:
         """
         self._middleware: List[Middleware] = middleware or []
         self._initialized = False
-        self._config: Dict[str, Any] = {}
-        self._background_tasks: List[asyncio.Task] = []
 
     @property
     def middleware(self) -> List[Middleware]:
@@ -61,7 +25,7 @@ class MiddlewareChain:
         """
         return self._middleware
 
-    def use(self, middleware: Middleware) -> "MiddlewareChain":
+    async def use(self, middleware: Middleware) -> "MiddlewareChain":
         """Add middleware to the end of the chain.
 
         Args:
@@ -71,15 +35,15 @@ class MiddlewareChain:
             The middleware chain for method chaining
         """
         if self._initialized:
-            logger.warning(
-                "Adding middleware to an already initialized chain. "
-                "The new middleware will need to be explicitly initialized."
-            )
+            logger.warning("Adding middleware to an already initialized chain. ")
+
+        if isinstance(middleware, LifecycleMiddleware):
+            await middleware.initialize()
 
         self._middleware.append(middleware)
         return self
 
-    def append(self, middleware: Middleware) -> "MiddlewareChain":
+    async def append(self, middleware: Middleware) -> "MiddlewareChain":
         """Add middleware to the end of the chain (alias for use).
 
         Args:
@@ -88,9 +52,9 @@ class MiddlewareChain:
         Returns:
             The middleware chain for method chaining
         """
-        return self.use(middleware)
+        return await self.use(middleware)
 
-    def insert(self, index: int, middleware: Middleware) -> "MiddlewareChain":
+    async def insert(self, index: int, middleware: Middleware) -> "MiddlewareChain":
         """Insert middleware at a specific position in the chain.
 
         Args:
@@ -109,15 +73,15 @@ class MiddlewareChain:
             )
 
         if self._initialized:
-            logger.warning(
-                "Inserting middleware to an already initialized chain. "
-                "The new middleware will need to be explicitly initialized."
-            )
+            logger.warning("Inserting middleware to an already initialized chain. ")
+
+        if isinstance(middleware, LifecycleMiddleware):
+            await middleware.initialize()
 
         self._middleware.insert(index, middleware)
         return self
 
-    def remove(self, middleware: Union[Middleware, int]) -> "MiddlewareChain":
+    async def remove(self, middleware: Union[Middleware, int]) -> "MiddlewareChain":
         """Remove middleware from the chain.
 
         Args:
@@ -137,33 +101,21 @@ class MiddlewareChain:
                 )
 
             # If initialized, shutdown the middleware being removed
-            if self._initialized and isinstance(
-                self._middleware[middleware], LifecycleMiddleware
-            ):
-                # We don't create a task here as shutdown should be executed synchronously
-                # to ensure proper cleanup before continuing
-                task = asyncio.create_task(
-                    cast(LifecycleMiddleware, self._middleware[middleware]).shutdown()
-                )
-                self._background_tasks.append(task)
-
-            self._middleware.pop(middleware)
+            middleware = self._middleware.pop(middleware)
+            if self._initialized and isinstance(middleware, LifecycleMiddleware):
+                await middleware.shutdown()
         else:
             try:
+                self._middleware.remove(middleware)
                 # If initialized, shutdown the middleware being removed
                 if self._initialized and isinstance(middleware, LifecycleMiddleware):
-                    # We don't create a task here as shutdown should be executed synchronously
-                    # to ensure proper cleanup before continuing
-                    task = asyncio.create_task(middleware.shutdown())
-                    self._background_tasks.append(task)
-
-                self._middleware.remove(middleware)
+                    await middleware.shutdown()
             except ValueError:
                 raise ValueError("Middleware not found in the chain")
 
         return self
 
-    async def initialize(self, config: Dict[str, Any]) -> None:
+    async def initialize(self) -> None:
         """Initialize all middleware components in the chain.
 
         This method calls the initialize method on all middleware components
@@ -171,22 +123,13 @@ class MiddlewareChain:
         in the order they appear in the chain, as the order may be important
         for proper setup of dependencies between middleware components.
 
-        Args:
-            config: Configuration to pass to each middleware component
         """
-        self._config = config
 
         # Initialize middleware in order (first to last)
         for i, middleware in enumerate(self._middleware):
             if isinstance(middleware, LifecycleMiddleware):
                 try:
-                    logger.debug(
-                        f"Initializing middleware {i}: {middleware.__class__.__name__}"
-                    )
-                    start_time = time.monotonic()
-                    await middleware.initialize(config)
-                    elapsed_ms = (time.monotonic() - start_time) * 1000
-                    logger.debug(f"Middleware {i} initialized in {elapsed_ms:.2f}ms")
+                    await middleware.initialize()
                 except Exception as e:
                     logger.error(f"Error initializing middleware {i}: {e}", exc_info=e)
                     # If initialization fails, cleanly shut down any middleware that was already initialized
@@ -211,7 +154,11 @@ class MiddlewareChain:
             f"Middleware chain initialized with {len(self._middleware)} components"
         )
 
-    async def invoke(self, context: RequestContext) -> RequestContext:
+    async def invoke(
+        self,
+        context: RequestContext,
+        next: Callable[[RequestContext], Awaitable[RequestContext]],
+    ) -> RequestContext:
         """Process a request context through the middleware chain.
 
         This method invokes each middleware component in the chain in sequence,
@@ -229,13 +176,13 @@ class MiddlewareChain:
 
         if not self._middleware:
             logger.debug("Empty middleware chain, returning context unmodified")
-            return context
+            return await next(context)
 
         # Create a function to process the middleware chain
         async def process_chain(index: int, ctx: RequestContext) -> RequestContext:
             if index >= len(self._middleware):
                 # End of chain reached, return the context
-                return ctx
+                return await next(ctx)
 
             # Get the current middleware
             current = self._middleware[index]
@@ -249,14 +196,10 @@ class MiddlewareChain:
                 logger.debug(
                     f"Invoking middleware {index}: {current.__class__.__name__}"
                 )
-                start_time = time.monotonic()
                 processed_ctx = await current(ctx, call_next)
-                elapsed_ms = (time.monotonic() - start_time) * 1000
-                logger.debug(f"Middleware {index} completed in {elapsed_ms:.2f}ms")
                 return processed_ctx
             except Exception as e:
                 logger.error(f"Error in middleware {index}: {e}", exc_info=e)
-                # Store the error in the context
                 ctx.error = e
                 raise
 
@@ -275,15 +218,6 @@ class MiddlewareChain:
             logger.warning("Middleware chain shutdown called before initialization")
             return
 
-        # Wait for background tasks to complete
-        if self._background_tasks:
-            logger.info(
-                f"Waiting for {len(self._background_tasks)} background tasks to complete"
-            )
-            await asyncio.gather(*self._background_tasks)
-            self._background_tasks.clear()
-            logger.info("All background tasks completed")
-
         # Shut down middleware in reverse order (last to first)
         # This is important as middleware early in the chain might depend on
         # middleware later in the chain, so we need to shut down in reverse order
@@ -291,13 +225,7 @@ class MiddlewareChain:
             middleware = self._middleware[i]
             if isinstance(middleware, LifecycleMiddleware):
                 try:
-                    logger.debug(
-                        f"Shutting down middleware {i}: {middleware.__class__.__name__}"
-                    )
-                    start_time = time.monotonic()
                     await middleware.shutdown()
-                    elapsed_ms = (time.monotonic() - start_time) * 1000
-                    logger.debug(f"Middleware {i} shutdown in {elapsed_ms:.2f}ms")
                 except Exception as e:
                     logger.error(f"Error shutting down middleware {i}: {e}", exc_info=e)
                     # Continue shutting down other middleware even if one fails

@@ -10,7 +10,6 @@ from rehttpx.cache.key_builder import (
     DefaultCacheKeyBuilder,
     KeyBuilderConfig,
 )
-from pydantic import HttpUrl
 
 
 class SimpleCustomKeyBuilder:
@@ -29,14 +28,14 @@ class TestDefaultCacheKeyBuilder:
         builder = DefaultCacheKeyBuilder()
         request = Request(
             method="GET",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             headers={"Accept": "application/json"},
         )
 
         key = builder(request)
 
         # Same request should generate same key
-        request2 = Request(method="GET", url=HttpUrl("http://test.com/resource"))
+        request2 = Request(method="GET", url="http://test.com/resource")
         key2 = builder(request2)
         assert key == key2
 
@@ -61,12 +60,12 @@ class TestDefaultCacheKeyBuilder:
         # Test with explicit parameters instead of URL query parameters
         request1 = Request(
             method="GET",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             params={"a": "1", "b": "2"},
         )
         request2 = Request(
             method="GET",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             params={"b": "2", "a": "1"},
         )
 
@@ -81,12 +80,8 @@ class TestDefaultCacheKeyBuilder:
         assert key3 != key4
 
         # Additional test to verify URL query param behavior
-        url_req1 = Request(
-            method="GET", url=HttpUrl("http://test.com/resource?a=1&b=2")
-        )
-        url_req2 = Request(
-            method="GET", url=HttpUrl("http://test.com/resource?b=2&a=1")
-        )
+        url_req1 = Request(method="GET", url="http://test.com/resource?a=1&b=2")
+        url_req2 = Request(method="GET", url="http://test.com/resource?b=2&a=1")
 
         # These keys should also be normalized correctly with the normalizing builder
         url_key1 = normalizing_builder(url_req1)
@@ -112,13 +107,13 @@ class TestDefaultCacheKeyBuilder:
         # Create requests with different headers
         request1 = Request(
             method="GET",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             headers={"User-Agent": "test1", "Accept": "application/json"},
         )
 
         request2 = Request(
             method="GET",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             headers={"User-Agent": "test2", "Accept": "application/json"},
         )
 
@@ -148,11 +143,11 @@ class TestDefaultCacheKeyBuilder:
 
         # Create requests with different bodies
         request1 = Request(
-            method="POST", url=HttpUrl("http://test.com/resource"), content="body1"
+            method="POST", url="http://test.com/resource", content="body1"
         )
 
         request2 = Request(
-            method="POST", url=HttpUrl("http://test.com/resource"), content="body2"
+            method="POST", url="http://test.com/resource", content="body2"
         )
 
         # With body inclusion (default), different bodies should produce different keys
@@ -168,7 +163,7 @@ class TestDefaultCacheKeyBuilder:
         # Binary bodies should work too
         request3 = Request(
             method="POST",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             content=b"binary data",
         )
         key5 = include_body_builder(request3)
@@ -182,7 +177,7 @@ class TestCustomKeyBuilder:
     def test_simple_custom_builder(self):
         """Test a simple custom key builder."""
         builder = SimpleCustomKeyBuilder()
-        request = Request(method="GET", url=HttpUrl("http://test.com/resource"))
+        request = Request(method="GET", url="http://test.com/resource")
 
         key = builder(request)
         assert key == "GET:http://test.com/resource"
@@ -207,7 +202,7 @@ class TestCustomKeyBuilder:
 
         request = Request(
             method="GET",
-            url=HttpUrl("http://test.com/resource"),
+            url="http://test.com/resource",
             headers={"User-Agent": "test", "Accept": "application/json"},
         )
 

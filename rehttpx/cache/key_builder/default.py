@@ -9,7 +9,6 @@ appropriate components of the request in the key.
 import hashlib
 import json
 from typing import List, Optional
-from urllib.parse import parse_qsl, urlparse
 
 from ...client import Request
 from .interface import CacheKeyBuilder
@@ -52,7 +51,7 @@ class DefaultCacheKeyBuilder(CacheKeyBuilder):
             A string cache key (MD5 hash)
         """
         # Parse URL components
-        parsed_url = urlparse(str(request.url))
+        parsed_url = request.url
 
         # Start with method
         key_parts: List[str] = [request.method]
@@ -62,13 +61,11 @@ class DefaultCacheKeyBuilder(CacheKeyBuilder):
             if self.config.normalize_query:
                 # For normalized URLs, just include the scheme, netloc, and path
                 # We'll handle query parameters separately and consistently below
-                scheme_netloc_path = (
-                    f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}"
-                )
+                scheme_netloc_path = f"{parsed_url.scheme}://{parsed_url.netloc.decode('ascii')}{parsed_url.path}"
                 key_parts.append(scheme_netloc_path)
             else:
                 # Include the complete URL as-is (preserving query param order)
-                key_parts.append(request.url_str)
+                key_parts.append(str(request.url))
         else:
             # Include only the path (query will be handled separately for normalization)
             path = parsed_url.path or "/"
@@ -79,31 +76,17 @@ class DefaultCacheKeyBuilder(CacheKeyBuilder):
                 query = parsed_url.query
                 url_part = path
                 if query:
-                    url_part += f"?{query}"
+                    url_part += f"?{query.decode('ascii')}"
                 key_parts.append(url_part)
 
         # Handle query parameters
-        combined_params = {}
         # Get parameters from URL query string
-        url_params_list = parse_qsl(parsed_url.query, keep_blank_values=True)
-        url_params_dict = dict(url_params_list) if url_params_list else {}
+        url_params_list = list(parsed_url.params.items())
+        if self.config.normalize_query:
+            url_params_list = sorted(url_params_list)
 
-        # Combine with explicit request params if any
-        if request.params:
-            combined_params.update(request.params)
-        combined_params.update(url_params_dict)
-
-        if combined_params:
-            if self.config.normalize_query:
-                # Ensure consistent ordering by sorting
-                sorted_params = sorted(combined_params.items())
-                key_parts.append(json.dumps(sorted_params))
-            else:
-                # Without normalization, use the original order
-                if request.params:
-                    key_parts.append(json.dumps(list(request.params.items())))
-                if url_params_list:
-                    key_parts.append(json.dumps(url_params_list))
+        if url_params_list:
+            key_parts.append(json.dumps(url_params_list))
 
         # Handle request headers
         if self.config.include_headers and request.headers:

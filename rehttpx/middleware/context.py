@@ -1,17 +1,17 @@
 import time
-import uuid
+from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, TYPE_CHECKING
 
-from pydantic import BaseModel, Field, field_validator
 
 from ..client.request import Request
 from ..client.response import Response
 
 if TYPE_CHECKING:
-    from ..client.client import Client
+    from ..client.client import ReClient
 
 
-class RequestContext(BaseModel):
+@dataclass
+class RequestContext:
     """Per-request state container passed through middleware chain.
 
     This class serves as the primary container for request state that flows through
@@ -20,7 +20,6 @@ class RequestContext(BaseModel):
 
     Attributes:
         request: The original HTTP request being processed
-        config: Client configuration for this request
         start_time: Timestamp when processing started (monotonic time)
         custom_data: Dictionary for middleware components to share data
         metrics: Collection of metrics for this request
@@ -61,42 +60,32 @@ class RequestContext(BaseModel):
         ```
     """
 
-    client: "Client"
+    client: "ReClient"
 
-    request: Request = Field(
-        ..., description="The original HTTP request being processed"
+    request: Request = field(
+        metadata={"description": "Original HTTP request being processed"}
     )
-    config: Any = Field(
-        ..., description="Client configuration for this request"
-    )  # Any to avoid circular import with ClientConfig
-    start_time: float = Field(
+    start_time: float = field(
         default_factory=time.monotonic,
-        description="Timestamp when processing started (monotonic time)",
+        metadata={"description": "Timestamp when processing started (monotonic time)"},
     )
-    custom_data: Dict[str, Any] = Field(
+    custom_data: Dict[str, Any] = field(
         default_factory=dict,
-        description="Dictionary for middleware components to share data",
+        metadata={"description": "Dictionary for middleware components to share data"},
     )
     # Fields populated during the request lifecycle
-    response: Optional[Response] = Field(
+    response: Optional[Response] = field(
         default=None,
-        description="HTTP response object (populated after successful processing)",
+        metadata={
+            "description": "HTTP response object (populated after successful processing)",
+        },
     )
-    error: Optional[Exception] = Field(
+    error: Optional[Exception] = field(
         default=None,
-        description="Exception object (populated if an error occurs during processing)",
-    )  # only set and handle at very end in the client
-
-    model_config = {"arbitrary_types_allowed": True}
-
-    @field_validator("request_id")
-    @classmethod
-    def validate_request_id(cls, value: str) -> str:
-        """Validate the request ID."""
-        if not value:
-            # Generate a new UUID if the request ID is empty
-            return str(uuid.uuid4())
-        return value
+        metadata={
+            "description": "Exception object (populated if an error occurs during processing)",
+        },
+    )
 
     @property
     def has_error(self) -> bool:

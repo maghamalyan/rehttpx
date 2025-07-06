@@ -1,245 +1,198 @@
+from __future__ import annotations
+
 import datetime
-from typing import Dict, Optional, List, Any
+import typing
 
-from httpx import codes
-from pydantic import BaseModel, Field, field_validator
+import httpx
 
-from .request import Request
+from ..errors.handler import handle_response
+
+if typing.TYPE_CHECKING:
+    from .request import Request
 
 
-class Response(BaseModel):
-    """Internal representation of a received HTTP response.
-
-    This class encapsulates all information about an HTTP response, including status code,
-    headers, content body, and timing information. It also provides convenient properties
-    for common operations like checking status categories, accessing response text, and
-    parsing JSON.
-
-    Attributes:
-        status_code: HTTP status code (e.g., 200, 404, 500)
-        headers: HTTP response headers as key-value pairs
-        content: Raw response body as bytes
-        encoding: Character encoding of the response (detected or specified)
-        http_version: HTTP protocol version (e.g., "1.1")
-        elapsed: Time taken for the request to complete
-        request: The original Request object that led to this Response
-        history: List of redirect Response objects if redirects were followed
-
-    Examples:
-        Creating a simple success response:
-        ```python
-        response = Response(
-            status_code=200,
-            content=b'{"success": true}',
-            headers={"Content-Type": "application/json"},
-            request=request  # Original request object
-        )
-        ```
-
-        Checking response status:
-        ```python
-        if response.is_success:
-            data = response.json()
-        elif response.is_client_error:
-            handle_client_error(response)
-        elif response.is_server_error:
-            handle_server_error(response)
-        ```
-
-        Working with redirects:
-        ```python
-        # Get the full redirect chain
-        redirect_urls = response.redirect_chain
-
-        # Check if redirects were followed
-        if response.redirect_count > 0:
-            print(f"Request was redirected {response.redirect_count} times")
-            print(f"Original URL: {redirect_urls[0]}")
-            print(f"Final URL: {redirect_urls[-1]}")
-        ```
+class Response:
+    """
+    A custom Response class that wraps httpx.Response.
     """
 
-    status_code: int = Field(..., description="HTTP status code")
-    headers: Dict[str, str] = Field(
-        default_factory=dict, description="HTTP response headers as key-value pairs"
-    )
-    content: bytes = Field(default=b"", description="Raw response body as bytes")
-    encoding: Optional[str] = Field(
-        default=None, description="Character encoding of the response"
-    )
-    http_version: str = Field(default="1.1", description="HTTP protocol version")
-    elapsed: datetime.timedelta = Field(
-        default_factory=lambda: datetime.timedelta(0),
-        description="Time taken for the request to complete",
-    )
-    request: Request = Field(
-        ..., description="The original Request object that led to this Response"
-    )
-    history: List["Response"] = Field(
-        default_factory=list,
-        description="List of redirect Response objects if redirects were followed",
-    )
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
 
     @property
-    def text(self) -> str:
-        """Get response body as text, using the specified or detected encoding.
-
-        Returns:
-            Decoded string representation of the response body
-
-        Raises:
-            UnicodeDecodeError: If the content cannot be decoded with the specified encoding
-        """
-        encoding = self.encoding or "utf-8"
-        return self.content.decode(encoding)
+    def status_code(self) -> int:
+        return self._response.status_code
 
     @property
-    def is_success(self) -> bool:
-        """Check if response status indicates success (2xx range).
-
-        Returns:
-            True if status code is in the 200-299 range, False otherwise
-        """
-        return 200 <= self.status_code < 300
+    def headers(self) -> httpx.Headers:
+        return self._response.headers
 
     @property
-    def is_redirect(self) -> bool:
-        """Check if response status indicates a redirect (3xx range).
-
-        Returns:
-            True if status code is in the 300-399 range, False otherwise
-        """
-        return 300 <= self.status_code < 400
+    def request(self) -> Request:
+        return self._response.request  # type: ignore
 
     @property
-    def is_client_error(self) -> bool:
-        """Check if response status indicates a client error (4xx range).
-
-        Returns:
-            True if status code is in the 400-499 range, False otherwise
-        """
-        return 400 <= self.status_code < 500
+    def next_request(self) -> Request | None:
+        if self._response.next_request is None:
+            return None
+        return self._response.next_request  # type: ignore
 
     @property
-    def is_server_error(self) -> bool:
-        """Check if response status indicates a server error (5xx range).
-
-        Returns:
-            True if status code is in the 500-599 range, False otherwise
-        """
-        return 500 <= self.status_code < 600
+    def extensions(self) -> dict[str, typing.Any]:
+        return self._response.extensions
 
     @property
-    def redirect_chain(self) -> List[str]:
-        """Get the complete redirect chain including this response.
-
-        Returns:
-            A list of URLs in the redirect chain, starting with the first request
-            and ending with the final URL.
-        """
-        urls = [response.request.url_str for response in self.history]
-        urls.append(self.request.url_str)
-        return urls
+    def history(self) -> list[Response]:
+        return [Response(r) for r in self._response.history]
 
     @property
-    def redirect_count(self) -> int:
-        """Get the number of redirects that occurred.
+    def is_closed(self) -> bool:
+        return self._response.is_closed
 
-        Returns:
-            The number of redirects (length of history).
-        """
-        return len(self.history)
+    @property
+    def is_stream_consumed(self) -> bool:
+        return self._response.is_stream_consumed
+
+    @property
+    def default_encoding(self) -> str | typing.Callable[[bytes], str]:
+        return self._response.default_encoding
+
+    @default_encoding.setter
+    def default_encoding(self, value: str | typing.Callable[[bytes], str]) -> None:
+        self._response.default_encoding = value
+
+    @property
+    def elapsed(self) -> datetime.timedelta:
+        return self._response.elapsed
+
+    @elapsed.setter
+    def elapsed(self, value: datetime.timedelta) -> None:
+        self._response.elapsed = value
+
+    @property
+    def http_version(self) -> str:
+        return self._response.http_version
 
     @property
     def reason_phrase(self) -> str:
-        """Get the standard reason phrase for the response status code.
-
-        Returns:
-            Standard HTTP reason phrase for the status code (e.g., "OK" for 200)
-        """
-        return codes.get_reason_phrase(self.status_code)
-
-    def json(self, **kwargs: Any) -> Any:
-        """Parse response body as JSON.
-
-        Args:
-            **kwargs: Additional arguments to pass to json.loads()
-
-        Returns:
-            Parsed JSON data (typically dict or list)
-
-        Raises:
-            json.JSONDecodeError: If the response body is not valid JSON
-        """
-        import json
-
-        return json.loads(self.text, **kwargs)
-
-    @field_validator("content")
-    @classmethod
-    def validate_content(cls, value: bytes) -> bytes:
-        """Validate the response content.
-
-        Args:
-            value: The content to validate
-
-        Returns:
-            The validated content
-
-        Raises:
-            ValueError: If the content is None
-        """
-        if value is None:
-            # Return empty bytes instead of raising an error
-            return b""
-        return value
-
-    @field_validator("encoding")
-    @classmethod
-    def validate_encoding(cls, value: Optional[str]) -> Optional[str]:
-        """Validate the response encoding.
-
-        Args:
-            value: The encoding to validate
-
-        Returns:
-            The validated encoding
-
-        Raises:
-            ValueError: If the encoding is invalid
-        """
-        if not value:
-            return None
-
-        # Check if the encoding is valid
-        try:
-            "test".encode(value)
-            return value
-        except LookupError:
-            raise ValueError(f"Invalid encoding: {value}")
+        return self._response.reason_phrase
 
     @property
-    def content_type(self) -> Optional[str]:
-        """Get the content type from the Content-Type header.
-
-        Returns:
-            The content type or None if not specified
-        """
-        content_type = self.headers.get("content-type")
-        if not content_type:
-            return None
-
-        # Strip charset and parameters
-        if ";" in content_type:
-            content_type = content_type.split(";")[0].strip()
-
-        return content_type
+    def url(self) -> httpx.URL:
+        return self._response.url
 
     @property
-    def content_length(self) -> int:
-        """Get the content length in bytes.
+    def content(self) -> bytes:
+        return self._response.content
 
-        Returns:
-            Content length in bytes
-        """
-        return len(self.content)
+    @property
+    def text(self) -> str:
+        return self._response.text
+
+    @property
+    def encoding(self) -> str | None:
+        return self._response.encoding
+
+    @encoding.setter
+    def encoding(self, value: str) -> None:
+        self._response.encoding = value
+
+    @property
+    def charset_encoding(self) -> str | None:
+        return self._response.charset_encoding
+
+    @property
+    def is_informational(self) -> bool:
+        return self._response.is_informational
+
+    @property
+    def is_success(self) -> bool:
+        return self._response.is_success
+
+    @property
+    def is_redirect(self) -> bool:
+        return self._response.is_redirect
+
+    @property
+    def is_client_error(self) -> bool:
+        return self._response.is_client_error
+
+    @property
+    def is_server_error(self) -> bool:
+        return self._response.is_server_error
+
+    @property
+    def is_error(self) -> bool:
+        return self._response.is_error
+
+    @property
+    def has_redirect_location(self) -> bool:
+        return self._response.has_redirect_location
+
+    @property
+    def cookies(self) -> httpx.Cookies:
+        return self._response.cookies
+
+    @property
+    def links(self) -> dict[str | None, dict[str, str]]:
+        return self._response.links
+
+    @property
+    def num_bytes_downloaded(self) -> int:
+        return self._response.num_bytes_downloaded
+
+    def raise_for_status(self) -> Response:
+        handle_response(self)
+        return self
+
+    def json(self, **kwargs: typing.Any) -> typing.Any:
+        return self._response.json(**kwargs)
+
+    def read(self) -> bytes:
+        return self._response.read()
+
+    def iter_bytes(self, chunk_size: int | None = None) -> typing.Iterator[bytes]:
+        yield from self._response.iter_bytes(chunk_size)
+
+    def iter_text(self, chunk_size: int | None = None) -> typing.Iterator[str]:
+        yield from self._response.iter_text(chunk_size)
+
+    def iter_lines(self) -> typing.Iterator[str]:
+        yield from self._response.iter_lines()
+
+    def iter_raw(self, chunk_size: int | None = None) -> typing.Iterator[bytes]:
+        yield from self._response.iter_raw(chunk_size)
+
+    def close(self) -> None:
+        self._response.close()
+
+    async def aread(self) -> bytes:
+        return await self._response.aread()
+
+    async def aiter_bytes(
+        self, chunk_size: int | None = None
+    ) -> typing.AsyncIterator[bytes]:
+        async for chunk in self._response.aiter_bytes(chunk_size):
+            yield chunk
+
+    async def aiter_text(
+        self, chunk_size: int | None = None
+    ) -> typing.AsyncIterator[str]:
+        async for chunk in self._response.aiter_text(chunk_size):
+            yield chunk
+
+    async def aiter_lines(self) -> typing.AsyncIterator[str]:
+        async for chunk in self._response.aiter_lines():
+            yield chunk
+
+    async def aiter_raw(
+        self, chunk_size: int | None = None
+    ) -> typing.AsyncIterator[bytes]:
+        async for chunk in self._response.aiter_raw(chunk_size):
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self._response.aclose()
+
+    def __repr__(self) -> str:
+        return f"<Response [{self.status_code} {self.reason_phrase}]>"

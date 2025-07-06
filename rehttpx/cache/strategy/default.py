@@ -73,7 +73,7 @@ class DefaultCacheStrategy(CacheStrategy):
         # Check excluded paths
         url = request.url
         for pattern in self._excluded_patterns:
-            if pattern.search(url.unicode_string()):
+            if pattern.search(str(url)):
                 logger.debug(
                     f"[{context.request.id}] URL matches excluded pattern: {pattern.pattern}"
                 )

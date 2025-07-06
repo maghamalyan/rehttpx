@@ -56,7 +56,7 @@ def mock_response():
     return Response(
         status_code=200,
         content=b"test data",
-        request=Request(method="GET", url=HttpUrl("http://test.com/")),
+        request=Request(method="GET", url="http://test.com/"),
     )
 
 
@@ -70,8 +70,7 @@ def default_client_config():
 def mock_context(default_client_config):
     """Mock request context."""
     return RequestContext(
-        request=Request(method="GET", url=HttpUrl("http://test.com/")),
-        config=default_client_config,
+        request=Request(method="GET", url="http://test.com/"),
     )
 
 

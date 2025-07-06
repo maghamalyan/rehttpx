@@ -4,14 +4,14 @@ from typing import Callable
 
 import httpx
 
-from rehttpx.client import Client
+from rehttpx import Response
+from rehttpx.client import ReClient
 from rehttpx.config import ClientConfig
 from rehttpx.errors import (
     RequestTimeoutError,
     ConnectTimeoutError,
 )
 from rehttpx.middleware import RequestContext, CallableMiddleware
-from rehttpx.client.result import Result
 from rehttpx.rate_limit.middleware import RateLimitMiddleware
 from rehttpx.retry.middleware import RetryMiddleware
 
@@ -51,7 +51,7 @@ def default_client_config():
 @pytest.fixture
 def client_with_mock_httpx(default_client_config, mock_httpx_client):
     """Provides an AsyncHTTPClient instance with a mocked httpx client."""
-    return Client(
+    return ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -61,7 +61,7 @@ def client_with_mock_httpx(default_client_config, mock_httpx_client):
 
 def test_client_init_inject_httpx_instance(default_client_config, mock_httpx_client):
     """Test initializing the client with a pre-existing httpx instance."""
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -74,7 +74,7 @@ def test_client_get_middleware(default_client_config):
     default_client_config.rate_limit.enabled = True
     # Retry is enabled by presence of config.retry
 
-    client = Client(config=default_client_config)
+    client = ReClient(config=default_client_config)
 
     rl_mw = client.get_middleware(RateLimitMiddleware)
     assert isinstance(rl_mw, RateLimitMiddleware)
@@ -113,12 +113,12 @@ async def test_client_get_success(default_client_config, mock_httpx_client):
 
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
     # Make the request
-    result: Result[httpx.Response] = await client.get(url_path)
+    result: Response = await client.get(url_path)
 
     # Assertions
     assert result.response.is_success is True
@@ -152,7 +152,7 @@ async def test_client_post_success(default_client_config, mock_httpx_client):
 
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.post(url_path, json=post_data)
@@ -187,7 +187,7 @@ async def test_client_put_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.put(url_path, json=put_data)
@@ -213,7 +213,7 @@ async def test_client_delete_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.delete(url_path)
@@ -244,7 +244,7 @@ async def test_client_patch_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.patch(url_path, json=patch_data)
@@ -273,7 +273,7 @@ async def test_client_head_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.head(url_path)
@@ -301,7 +301,7 @@ async def test_client_options_success(default_client_config, mock_httpx_client):
     mock_response.aread = AsyncMock()
     mock_httpx_client.request = AsyncMock(return_value=mock_response)
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
     result = await client.options(url_path)
@@ -329,7 +329,7 @@ async def test_client_read_timeout(default_client_config, mock_httpx_client):
         "Read operation timed out", request=mock_request
     )
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -357,7 +357,7 @@ async def test_client_connect_timeout(default_client_config, mock_httpx_client):
         "Connect operation timed out", request=mock_request
     )
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 
@@ -386,7 +386,7 @@ async def test_client_overall_timeout(default_client_config, mock_httpx_client):
         "Overall timeout occurred", request=mock_request
     )
 
-    client = Client(
+    client = ReClient(
         config=default_client_config, _httpx_client_instance=mock_httpx_client
     )
 

@@ -1,6 +1,5 @@
 from .request import Request
 from .response import Response
-from .result import Result
-from .client import Client
+from .client import ReClient
 
-__all__ = ["Request", "Response", "Result", "Client"]
+__all__ = ["Request", "Response", "ReClient"]

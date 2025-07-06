@@ -16,7 +16,7 @@ and test than class-based middleware when complex state is not needed. The lifec
 middleware adds support for asynchronous initialization and shutdown operations.
 """
 
-from typing import Any, Awaitable, Callable, Dict, Protocol, runtime_checkable
+from typing import Awaitable, Callable, Protocol, runtime_checkable
 
 from .context import RequestContext
 
@@ -103,7 +103,7 @@ class LifecycleMiddleware(CallableMiddleware, Protocol):
         ```
     """
 
-    async def initialize(self, config: Dict[str, Any]) -> None:
+    async def initialize(self) -> None:
         """Initialize the middleware with configuration settings.
 
         This method is called once when the middleware is added to the pipeline,

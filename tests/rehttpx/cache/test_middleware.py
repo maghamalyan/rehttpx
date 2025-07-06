@@ -44,7 +44,7 @@ def cache_middleware(default_cache_config, mock_cache_backend):
 
 @pytest.fixture
 def mock_request():
-    return Request(method="GET", url=HttpUrl("http://test.com"))
+    return Request(method="GET", url="http://test.com")
 
 
 @pytest.fixture
@@ -72,7 +72,6 @@ def call_next_mock():
 def mock_context(mock_request, default_client_config, mock_client):
     return RequestContext(
         request=mock_request,
-        config=default_client_config,
         client=mock_client,
     )
 
@@ -272,7 +271,7 @@ async def test_vary_headers_with_strategy():
     # Create a request with headers
     request = Request(
         method="GET",
-        url=HttpUrl("http://test.com/resource"),
+        url="http://test.com/resource",
         headers={
             "Accept": "application/json",
             "Accept-Language": "en-US",
@@ -284,7 +283,7 @@ async def test_vary_headers_with_strategy():
     # Create a cached response with Vary header and the original request
     original_request = Request(
         method="GET",
-        url=HttpUrl("http://test.com/resource"),
+        url="http://test.com/resource",
         headers={
             "Accept": "application/json",
             "Accept-Language": "en-US",
@@ -337,7 +336,7 @@ async def test_get_cache_ttl_with_strategy():
     middleware = CacheMiddleware(config)
 
     # Create a mock request to satisfy the Response model
-    mock_request = Request(method="GET", url=HttpUrl("http://test.com"))
+    mock_request = Request(method="GET", url="http://test.com")
 
     # Create a response
     response = Response(
@@ -546,7 +545,7 @@ async def test_status_code_caching_with_strategy(
 
     for status_code, expected_cacheable in status_codes.items():
         # Create a response with the status code
-        mock_request = Request(method="GET", url=HttpUrl("http://test.com/test-status"))
+        mock_request = Request(method="GET", url="http://test.com/test-status")
         mock_response = Response(
             status_code=status_code,
             content=f"Status {status_code}".encode(),
@@ -557,7 +556,6 @@ async def test_status_code_caching_with_strategy(
         context = RequestContext(
             request=mock_request,
             response=mock_response,
-            config=default_client_config,
             client=mock_client,
         )
 

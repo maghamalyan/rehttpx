@@ -1,44 +1,108 @@
 """
 Exception class hierarchy for the rehttpx library.
 
-This module defines the exception types used throughout the library to represent
-different error conditions that can occur during HTTP requests. The exceptions
-form a hierarchy with HTTPError as the base class, and more specific exceptions
-for different status codes and error conditions.
-
-The exceptions are designed to:
-- Provide meaningful error messages with context
-- Include information about the request and response
-- Support retryability decisions based on configuration
-- Properly wrap and preserve original exceptions
-- Provide structured access to error details for debugging and logging
+This module defines the exception types used throughout the library, mirroring
+the structure of httpx's exceptions to ensure compatibility while adding
+rehttpx-specific features and error types.
 """
 
+from __future__ import annotations
+import typing
 from typing import Any, Dict, Optional
 
-from rehttpx.client.request import Request
-from rehttpx.client.response import Response
+import httpx
+
+if typing.TYPE_CHECKING:
+    from rehttpx.client.request import Request
+    from rehttpx.client.response import Response
+
+__all__ = [
+    "HTTPError",
+    "RequestError",
+    "TransportError",
+    "TimeoutException",
+    "ConnectTimeout",
+    "ReadTimeout",
+    "WriteTimeout",
+    "PoolTimeout",
+    "NetworkError",
+    "ConnectError",
+    "ReadError",
+    "WriteError",
+    "CloseError",
+    "ProtocolError",
+    "LocalProtocolError",
+    "RemoteProtocolError",
+    "ProxyError",
+    "UnsupportedProtocol",
+    "DecodingError",
+    "TooManyRedirects",
+    "HTTPStatusError",
+    "InvalidURL",
+    "CookieConflict",
+    "StreamError",
+    "StreamConsumed",
+    "StreamClosed",
+    "ResponseNotRead",
+    "RequestNotRead",
+    # rehttpx specific aliases and extensions
+    "HttpConnectionError",
+    "SSLError",
+    "RedirectionError",
+    "MultipleChoicesError",
+    "MovedPermanentlyError",
+    "FoundError",
+    "SeeOtherError",
+    "NotModifiedError",
+    "TemporaryRedirectError",
+    "PermanentRedirectError",
+    "ClientError",
+    "ConfigurationError",
+    "BadRequestError",
+    "UnauthorizedError",
+    "ForbiddenError",
+    "NotFoundError",
+    "MethodNotAllowedError",
+    "NotAcceptableError",
+    "ProxyAuthenticationRequiredError",
+    "RequestTimeoutClientError",
+    "ConflictError",
+    "GoneError",
+    "LengthRequiredError",
+    "PreconditionFailedError",
+    "PayloadTooLargeError",
+    "UriTooLongError",
+    "UnsupportedMediaTypeError",
+    "RangeNotSatisfiableError",
+    "ExpectationFailedError",
+    "UnprocessableEntityError",
+    "LockedError",
+    "TooEarlyError",
+    "UpgradeRequiredError",
+    "PreconditionRequiredError",
+    "RateLimitError",
+    "RequestHeaderFieldsTooLargeError",
+    "UnavailableForLegalReasonsError",
+    "ServerError",
+    "InternalServerError",
+    "BadGatewayError",
+    "ServiceUnavailableError",
+    "GatewayTimeoutError",
+    "HttpVersionNotSupportedError",
+    "TokenBucketError",
+    "ValidationError",
+    "CacheError",
+    "RetryLimitExceeded",
+    # Original rehttpx timeout errors
+    "RequestTimeoutError",
+    "ConnectTimeoutError",
+    "ReadTimeoutError",
+    "WriteTimeoutError",
+]
 
 
-class HTTPError(Exception):
-    """
-    Base exception for all HTTP client-related errors.
-
-    This class is the parent for all specific HTTP error types in the library.
-    It encapsulates information about the failed request, response, and original
-    exception that may have triggered it.
-
-    Features:
-    - Stores information about the failed request and response
-    - Provides retry decision capabilities based on config
-    - Includes detailed string representation for debugging
-    - Can wrap lower-level exceptions from httpx or other libraries
-
-    All HTTP errors in the library inherit from this class, including network
-    errors, client errors (4xx), server errors (5xx), and middleware-specific
-    errors.
-    """
-
+# Base HTTPError with rehttpx customizations
+class HTTPError(httpx.HTTPError):
     def __init__(
         self,
         message: str,
@@ -48,114 +112,186 @@ class HTTPError(Exception):
         original_error: Optional[Exception] = None,
         details: Optional[Dict[str, Any]] = None,
     ):
-        """
-        Initialize an HTTP error.
-
-        Args:
-            message: Human-readable error message
-            request: Optional simplified request details
-            response: Optional simplified response details
-            original_error: Optional underlying exception that caused this error
-            details: Optional additional key-value details about the error
-        """
         super().__init__(message)
         self.message = message
-        self.request = request
-        self.response = response
+        self._request = request
+        self._response = response
         self.original_error = original_error
-        # Set the __cause__ for proper exception chaining
         if original_error:
             self.__cause__ = original_error
         self.details = details or {}
         self.status_code = response.status_code if response else None
 
+    @property  # type: ignore
+    def request(self) -> Request:  # type: ignore
+        if self._request is None:
+            raise RuntimeError("The .request property has not been set.")
+        return self._request  # type: ignore
+
+    @request.setter
+    def request(self, request: Request) -> None:
+        self._request = request
+
+    @property
+    def response(self) -> Response | None:
+        return self._response
+
+    @response.setter
+    def response(self, response: Response) -> None:
+        self._response = response
+
     def is_retryable(self) -> bool:
         return True
 
     def __str__(self) -> str:
-        """
-        Create a detailed string representation of the error.
-
-        The string representation includes the error message, status code,
-        URL, any additional details, and information about the original error
-        if present.
-
-        Returns:
-            A formatted error string with all available details
-        """
         parts = [self.message]
-
         if self.status_code:
             parts.append(f"Status: {self.status_code}")
-
         if self.request:
             parts.append(f"URL: {self.request.url}")
-
         if self.details:
-            details_str = ", ".join(f"{k}={v}" for k, v in self.details.items())
-            parts.append(f"Details: {details_str}")
-
+            parts.append(
+                f"Details: {', '.join(f'{k}={v}' for k, v in self.details.items())}"
+            )
         if self.original_error:
-            # Handle the specific RuntimeError about .elapsed gracefully
-            if isinstance(self.original_error, RuntimeError) and ".elapsed" in str(
-                self.original_error
-            ):
-                parts.append(
-                    f"Original error: {type(self.original_error).__name__}: Accessing .elapsed before response read/closed"
-                )
-            else:
-                parts.append(
-                    f"Original error: {type(self.original_error).__name__}: {self.original_error}"
-                )
-
+            parts.append(
+                f"Original error: {type(self.original_error).__name__}: {self.original_error}"
+            )
         return " | ".join(parts)
 
 
-class NetworkError(HTTPError):
-    """Base for errors that occur during network operations."""
-
-    def __init__(self, message: str = "Network Error", **kwargs):
-        super().__init__(message, **kwargs)
+# httpx hierarchy structure
+class RequestError(HTTPError, httpx.RequestError):
+    pass
 
 
-class RequestTimeoutError(NetworkError):
-    """Request timed out."""
+class TransportError(RequestError, httpx.TransportError):
+    pass
 
+
+class TimeoutException(TransportError, httpx.TimeoutException):
+    pass
+
+
+class ConnectTimeout(TimeoutException, httpx.ConnectTimeout):
+    pass
+
+
+class ReadTimeout(TimeoutException, httpx.ReadTimeout):
+    pass
+
+
+class WriteTimeout(TimeoutException, httpx.WriteTimeout):
+    pass
+
+
+class PoolTimeout(TimeoutException, httpx.PoolTimeout):
+    pass
+
+
+class NetworkError(TransportError, httpx.NetworkError):
+    pass
+
+
+class ConnectError(NetworkError, httpx.ConnectError):
+    pass
+
+
+class ReadError(NetworkError, httpx.ReadError):
+    pass
+
+
+class WriteError(NetworkError, httpx.WriteError):
+    pass
+
+
+class CloseError(NetworkError, httpx.CloseError):
+    pass
+
+
+class ProtocolError(TransportError, httpx.ProtocolError):
+    pass
+
+
+class LocalProtocolError(ProtocolError, httpx.LocalProtocolError):
+    pass
+
+
+class RemoteProtocolError(ProtocolError, httpx.RemoteProtocolError):
+    pass
+
+
+class ProxyError(TransportError, httpx.ProxyError):
+    pass
+
+
+class UnsupportedProtocol(TransportError, httpx.UnsupportedProtocol):
+    pass
+
+
+class DecodingError(RequestError, httpx.DecodingError):
+    pass
+
+
+class HTTPStatusError(httpx.HTTPStatusError, HTTPError):  # type: ignore
+    pass
+
+
+class InvalidURL(httpx.InvalidURL, HTTPError):
+    pass
+
+
+class CookieConflict(httpx.CookieConflict):
+    pass
+
+
+class StreamError(httpx.StreamError):
+    pass
+
+
+class StreamConsumed(StreamError, httpx.StreamConsumed):
+    pass
+
+
+class StreamClosed(StreamError, httpx.StreamClosed):
+    pass
+
+
+class ResponseNotRead(StreamError, httpx.ResponseNotRead):
+    pass
+
+
+class RequestNotRead(StreamError, httpx.RequestNotRead):
+    pass
+
+
+# Keep original rehttpx errors, but have them inherit from the new hierarchy
+class RequestTimeoutError(TimeoutException):
     def __init__(self, message: str = "Request timed out", **kwargs):
         super().__init__(message, **kwargs)
 
 
-class ConnectTimeoutError(RequestTimeoutError):
-    """Connection to the server timed out."""
-
+class ConnectTimeoutError(ConnectTimeout, RequestTimeoutError):
     def __init__(self, message: str = "Connection timed out", **kwargs):
         super().__init__(message, **kwargs)
 
 
-class ReadTimeoutError(RequestTimeoutError):
-    """Reading from the server timed out."""
-
+class ReadTimeoutError(ReadTimeout, RequestTimeoutError):
     def __init__(self, message: str = "Read timed out", **kwargs):
         super().__init__(message, **kwargs)
 
 
-class WriteTimeoutError(RequestTimeoutError):
-    """Writing to the server timed out."""
-
+class WriteTimeoutError(WriteTimeout, RequestTimeoutError):
     def __init__(self, message: str = "Write timed out", **kwargs):
         super().__init__(message, **kwargs)
 
 
-class HttpConnectionError(NetworkError):
-    """Error connecting to the server."""
-
+class HttpConnectionError(ConnectError):
     def __init__(self, message: str = "Connection error", **kwargs):
         super().__init__(message, **kwargs)
 
 
-class SSLError(NetworkError):
-    """SSL certificate verification failed."""
-
+class SSLError(HttpConnectionError):
     def __init__(self, message: str = "SSL error", **kwargs):
         super().__init__(message, **kwargs)
 
@@ -163,65 +299,40 @@ class SSLError(NetworkError):
         return False
 
 
-class RedirectionError(HTTPError):
-    """Base for 3xx redirection errors."""
-
+class RedirectionError(HTTPStatusError):
     def __init__(self, message: str = "Redirection Error", **kwargs):
         super().__init__(message, **kwargs)
 
 
 class MultipleChoicesError(RedirectionError):
-    """300 Multiple Choices."""
-
-    def __init__(self, message: str = "Multiple Choices", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class MovedPermanentlyError(RedirectionError):
-    """301 Moved Permanently."""
-
-    def __init__(self, message: str = "Moved Permanently", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class FoundError(RedirectionError):
-    """302 Found."""
-
-    def __init__(self, message: str = "Found", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class SeeOtherError(RedirectionError):
-    """303 See Other."""
-
-    def __init__(self, message: str = "See Other", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class NotModifiedError(RedirectionError):
-    """304 Not Modified."""
-
-    def __init__(self, message: str = "Not Modified", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class TemporaryRedirectError(RedirectionError):
-    """307 Temporary Redirect."""
-
-    def __init__(self, message: str = "Temporary Redirect", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class PermanentRedirectError(RedirectionError):
-    """308 Permanent Redirect."""
-
-    def __init__(self, message: str = "Permanent Redirect", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
-class ClientError(HTTPError):
-    """Base for 4xx client errors."""
-
+class ClientError(HTTPStatusError):
     def __init__(self, message: str = "Client Error", **kwargs):
         super().__init__(message, **kwargs)
 
@@ -230,175 +341,101 @@ class ClientError(HTTPError):
 
 
 class ConfigurationError(HTTPError):
-    """Indicates an error in client configuration."""
-
     def __init__(self, message: str = "Configuration error", **kwargs):
         super().__init__(message, **kwargs)
 
 
 class BadRequestError(ClientError):
-    """400 Bad Request."""
-
-    def __init__(self, message: str = "Bad Request", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class UnauthorizedError(ClientError):
-    """401 Unauthorized."""
-
-    def __init__(self, message: str = "Unauthorized", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class ForbiddenError(ClientError):
-    """403 Forbidden."""
-
-    def __init__(self, message: str = "Forbidden", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class NotFoundError(ClientError):
-    """404 Not Found."""
-
-    def __init__(self, message: str = "Not Found", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class MethodNotAllowedError(ClientError):
-    """405 Method Not Allowed."""
-
-    def __init__(self, message: str = "Method Not Allowed", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class NotAcceptableError(ClientError):
-    """406 Not Acceptable."""
-
-    def __init__(self, message: str = "Not Acceptable", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class ProxyAuthenticationRequiredError(ClientError):
-    """407 Proxy Authentication Required."""
-
-    def __init__(self, message: str = "Proxy Authentication Required", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
-class RequestTimeoutClientError(ClientError):
-    """408 Request Timeout (client-side)."""
-
-    def __init__(self, message: str = "Request Timeout", **kwargs):
-        super().__init__(message, **kwargs)
+class RequestTimeoutClientError(ClientError):  # 408
+    pass
 
 
 class ConflictError(ClientError):
-    """409 Conflict."""
-
-    def __init__(self, message: str = "Conflict", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class GoneError(ClientError):
-    """410 Gone."""
-
-    def __init__(self, message: str = "Gone", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class LengthRequiredError(ClientError):
-    """411 Length Required."""
-
-    def __init__(self, message: str = "Length Required", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class PreconditionFailedError(ClientError):
-    """412 Precondition Failed."""
-
-    def __init__(self, message: str = "Precondition Failed", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class PayloadTooLargeError(ClientError):
-    """413 Payload Too Large."""
-
-    def __init__(self, message: str = "Payload Too Large", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class UriTooLongError(ClientError):
-    """414 URI Too Long."""
-
-    def __init__(self, message: str = "URI Too Long", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class UnsupportedMediaTypeError(ClientError):
-    """415 Unsupported Media Type."""
-
-    def __init__(self, message: str = "Unsupported Media Type", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class RangeNotSatisfiableError(ClientError):
-    """416 Range Not Satisfiable."""
-
-    def __init__(self, message: str = "Range Not Satisfiable", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class ExpectationFailedError(ClientError):
-    """417 Expectation Failed."""
-
-    def __init__(self, message: str = "Expectation Failed", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class UnprocessableEntityError(ClientError):
-    """422 Unprocessable Entity."""
-
-    def __init__(self, message: str = "Unprocessable Entity", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class LockedError(ClientError):
-    """423 Locked."""
-
-    def __init__(self, message: str = "Locked", **kwargs):
-        super().__init__(message, **kwargs)
-
     def is_retryable(self) -> bool:
         return True
 
 
 class TooEarlyError(ClientError):
-    """425 Too Early."""
-
-    def __init__(self, message: str = "Too Early", **kwargs):
-        super().__init__(message, **kwargs)
-
     def is_retryable(self) -> bool:
         return True
 
 
 class UpgradeRequiredError(ClientError):
-    """426 Upgrade Required."""
-
-    def __init__(self, message: str = "Upgrade Required", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class PreconditionRequiredError(ClientError):
-    """428 Precondition Required."""
-
-    def __init__(self, message: str = "Precondition Required", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
-class RateLimitError(ClientError):
-    """429 Too Many Requests."""
-
+class RateLimitError(ClientError):  # 429
     def __init__(self, message: str = "Rate Limit Exceeded", **kwargs):
         super().__init__(message, **kwargs)
 
@@ -407,28 +444,59 @@ class RateLimitError(ClientError):
 
 
 class RequestHeaderFieldsTooLargeError(ClientError):
-    """431 Request Header Fields Too Large."""
-
-    def __init__(self, message: str = "Request Header Fields Too Large", **kwargs):
-        super().__init__(message, **kwargs)
+    pass
 
 
 class UnavailableForLegalReasonsError(ClientError):
-    """451 Unavailable For Legal Reasons."""
+    pass
 
-    def __init__(self, message: str = "Unavailable For Legal Reasons", **kwargs):
+
+class ServerError(HTTPStatusError):
+    def __init__(self, message: str = "Server Error", **kwargs):
         super().__init__(message, **kwargs)
+
+    def is_retryable(self) -> bool:
+        return True
+
+
+class InternalServerError(ServerError):
+    pass
+
+
+class BadGatewayError(ServerError):
+    pass
+
+
+class ServiceUnavailableError(ServerError):
+    pass
+
+
+class GatewayTimeoutError(ServerError):
+    pass
+
+
+class HttpVersionNotSupportedError(ServerError):
+    def is_retryable(self) -> bool:
+        return False
+
+
+class TooManyRedirects(RequestError, httpx.TooManyRedirects):
+    def __init__(self, message: str = "Too many redirects", **kwargs):
+        super().__init__(message, **kwargs)
+
+    def is_retryable(self) -> bool:
+        return True
+
+
+class RetryLimitExceeded(RequestError):
+    def __init__(self, message: str = "Retry limit exceeded", **kwargs):
+        super().__init__(message, **kwargs)
+
+    def is_retryable(self) -> bool:
+        return False
 
 
 class TokenBucketError(RateLimitError):
-    """
-    Rate limit error from token bucket rate limiter.
-
-    This exception is raised when a request is rejected by the token bucket rate limiter.
-    It provides additional context about the rate limit, including the bucket name,
-    wait time, rate, and maximum tokens.
-    """
-
     def __init__(
         self,
         message: str = "Token bucket rate limit exceeded",
@@ -438,7 +506,6 @@ class TokenBucketError(RateLimitError):
         max_tokens: Optional[int] = None,
         **kwargs,
     ):
-        # Add bucket details to the kwargs details
         details = kwargs.get("details", {})
         if wait_time is not None:
             details["wait_time"] = wait_time
@@ -448,153 +515,45 @@ class TokenBucketError(RateLimitError):
             details["rate"] = rate
         if max_tokens is not None:
             details["max_tokens"] = max_tokens
-
         kwargs["details"] = details
         super().__init__(message, **kwargs)
-
-        # Store values as instance attributes for direct access
-        self.wait_time = wait_time
-        self.bucket_name = bucket_name
-        self.rate = rate
-        self.max_tokens = max_tokens
-
-    def is_retryable(self) -> bool:
-        return True
-
-
-class ServerError(HTTPError):
-    """Base for 5xx server errors."""
-
-    def __init__(self, message: str = "Server Error", **kwargs):
-        super().__init__(message, **kwargs)
-
-    def is_retryable(self) -> bool:
-        return True
-
-
-class InternalServerError(ServerError):
-    """500 Internal Server Error."""
-
-    def __init__(self, message: str = "Internal Server Error", **kwargs):
-        super().__init__(message, **kwargs)
-
-
-class BadGatewayError(ServerError):
-    """502 Bad Gateway."""
-
-    def __init__(self, message: str = "Bad Gateway", **kwargs):
-        super().__init__(message, **kwargs)
-
-
-class ServiceUnavailableError(ServerError):
-    """503 Service Unavailable."""
-
-    def __init__(self, message: str = "Service Unavailable", **kwargs):
-        super().__init__(message, **kwargs)
-
-
-class GatewayTimeoutError(ServerError):
-    """504 Gateway Timeout."""
-
-    def __init__(self, message: str = "Gateway Timeout", **kwargs):
-        super().__init__(message, **kwargs)
-
-
-class HttpVersionNotSupportedError(ServerError):
-    """505 HTTP Version Not Supported."""
-
-    def __init__(self, message: str = "HTTP Version Not Supported", **kwargs):
-        super().__init__(message, **kwargs)
-
-    def is_retryable(self) -> bool:
-        return False
+        self.wait_time, self.bucket_name, self.rate, self.max_tokens = (
+            wait_time,
+            bucket_name,
+            rate,
+            max_tokens,
+        )
 
 
 class ValidationError(HTTPError):
-    """
-    Error validating response data.
-
-    This exception is raised when response parsing into a model fails, typically
-    when the API response doesn't match the expected schema. The class provides
-    structured access to validation error details, including specific fields that
-    failed validation and content preview.
-
-    The exception includes:
-    - The model that failed validation
-    - Specific validation errors with locations and messages
-    - A preview of the response content
-    - The original exception from the parser
-    """
-
     def __init__(self, message: str = "Response validation error", **kwargs):
         super().__init__(message, **kwargs)
-
-        # Add additional context for debugging and display
         self.model_name = None
-        if "details" in kwargs and isinstance(kwargs["details"], dict):
-            # Get the model name if available
-            if self.message and "Failed to parse response into" in self.message:
-                self.model_name = (
-                    self.message.split("Failed to parse response into")[1]
-                    .split(":")[0]
-                    .strip()
-                )
+        if (
+            "details" in kwargs
+            and isinstance(kwargs["details"], dict)
+            and self.message
+            and "Failed to parse response into" in self.message
+        ):
+            self.model_name = (
+                self.message.split("Failed to parse response into")[1]
+                .split(":")[0]
+                .strip()
+            )
 
     def is_retryable(self) -> bool:
         return False
 
-    def get_validation_errors(self) -> list:
-        """
-        Get structured validation errors if available.
-
-        Returns:
-            A list of validation error details with location, type, and message.
-            Returns an empty list if no structured errors are available.
-        """
-        if isinstance(self.details, dict) and "validation_errors" in self.details:
-            return self.details["validation_errors"]
-        return []
+    def get_validation_errors(self):
+        return self.details.get("validation_errors", [])
 
     def get_content_preview(self) -> str:
-        """
-        Get a preview of the response content if available.
-
-        Returns:
-            A string preview of the response content or an empty string if not available.
-        """
-        if isinstance(self.details, dict) and "content_preview" in self.details:
-            return self.details["content_preview"]
-        return ""
+        return self.details.get("content_preview", "")
 
 
 class CacheError(HTTPError):
-    """Error with cache operations."""
-
     def __init__(self, message: str = "Cache operation failed", **kwargs):
         super().__init__(message, **kwargs)
 
     def is_retryable(self) -> bool:
         return True
-
-
-class TooManyRedirects(HTTPError):
-    """Exception raised when the maximum number of redirects is exceeded."""
-
-    def __init__(self, message: str = "Too many redirects", **kwargs):
-        super().__init__(message, **kwargs)
-
-    def is_retryable(self) -> bool:
-        return True
-
-
-class RetryLimitExceeded(HTTPError):
-    """
-    Exception raised when the maximum number of retries has been exceeded.
-
-    This exception captures the context of retry failures, including the original
-    request and the underlying error that caused the retries to fail. It preserves
-    the original exception as the `__cause__` to maintain the full error chain.
-    """
-
-    def is_retryable(self) -> bool:
-        return False

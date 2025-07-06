@@ -8,7 +8,7 @@ It supports pluggable caching strategies through a strategy pattern.
 
 import logging
 from pickle import loads, dumps
-from typing import Any, Awaitable, Callable, Dict
+from typing import Awaitable, Callable
 
 import rehttpx.middleware.logging
 from ..middleware.context import RequestContext
@@ -54,7 +54,7 @@ class CacheMiddleware:
         self.strategy = config.get_strategy()
         self.compression = config.get_compression_strategy()
 
-    async def initialize(self, config: Dict[str, Any]) -> None:
+    async def initialize(self) -> None:
         """Initialize the middleware with async operations if needed.
 
         This method can be used for async setup tasks that couldn't be done in __init__,

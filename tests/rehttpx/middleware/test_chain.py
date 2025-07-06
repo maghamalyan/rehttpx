@@ -30,7 +30,7 @@ def client(client_config):
 def request_context(client_config, client):
     """Create a basic request context for testing."""
     request = Request(method="GET", url="http://example.com/test")
-    return RequestContext(request=request, config=client_config, client=client)
+    return RequestContext(request=request, client=client)
 
 
 @pytest.fixture
@@ -71,9 +71,8 @@ def lifecycle_middleware():
             self.config = None
             self.shutdown_called = False
 
-        async def initialize(self, config):
+        async def initialize(self):
             self.initialized = True
-            self.config = config
 
         async def __call__(self, context, call_next):
             if "middleware_calls" not in context.custom_data:
@@ -102,7 +101,7 @@ def counting_middleware(request):
             self.initialize_called = False
             self.shutdown_called = False
 
-        async def initialize(self, config):
+        async def initialize(self):
             self.initialize_called = True
 
         async def __call__(self, context, call_next):
@@ -515,7 +514,6 @@ async def test_middleware_chain_concurrency(client_config, counting_middleware, 
     contexts = [
         RequestContext(
             request=Request(method="GET", url=f"http://example.com/test{i}"),
-            config=client_config,
             client=client,
         )
         for i in range(5)  # Reduced from 10 to 5 to minimize resource usage

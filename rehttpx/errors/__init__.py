@@ -79,11 +79,12 @@ from .exceptions import (
     TooManyRedirects,
     # Model classes for error handling
 )
-from .handler import ErrorHandler
+from .handler import handle_exception, handle_response
 
 __all__ = [
     # Error handler
-    "ErrorHandler",
+    "handle_exception",
+    "handle_response",
     # Base exception classes
     "HTTPError",
     "NetworkError",

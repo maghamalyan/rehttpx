@@ -9,7 +9,6 @@ from rehttpx.errors import HTTPError, RequestTimeoutError, RetryLimitExceeded
 from rehttpx.client import Response, Request
 from rehttpx.middleware.context import RequestContext
 from rehttpx.config import ClientConfig
-from pydantic import HttpUrl
 
 from rehttpx.retry.strategy.interface import ShouldRetryResult
 
@@ -34,7 +33,6 @@ def mock_context():
     ctx = RequestContext(
         client=Client(config=ClientConfig(base_url="http://example.com")),
         request=Request(method="GET", url="http://example.com"),
-        config=ClientConfig(base_url="http://example.com"),
     )
     return ctx
 
@@ -66,7 +64,6 @@ async def test_successful_retry(async_sleep, mock_context, retry_config):
         request=mock_context.request,
     )
     success_response = RequestContext(
-        config=ClientConfig(base_url=HttpUrl("http://example.com")),
         request=mock_context.request,
         response=mock_response(200, request=mock_context.request),
         client=mock_context.client,
@@ -126,7 +123,6 @@ async def test_retry_with_retry_after(
         message="Rate Limited", response=error_response, request=mock_context.request
     )
     success_response = RequestContext(
-        config=ClientConfig(base_url=HttpUrl("http://example.com")),
         request=mock_context.request,
         response=mock_response(200, request=mock_context.request),
         client=mock_context.client,

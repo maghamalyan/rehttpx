@@ -3,7 +3,6 @@ import uuid
 from typing import Any, Optional, Set
 
 from rehttpx.logging import logger, _format_log_message
-from rehttpx.client.logging import _sanitize_url
 
 LOG_RETRY_ATTEMPT = "Retry {attempt}/{max_retries}: {url}"
 LOG_CACHE_HIT = "Cache hit: {url}"
@@ -31,7 +30,7 @@ def log_middleware_event(
     # Handle URL sanitization if present in detail
     url = detail.get("url")
     if url and isinstance(url, str):
-        sanitized_url = _sanitize_url(url, sensitive_params)
+        sanitized_url = url
         # Create a new detail dict to avoid modifying the original
         if isinstance(detail, dict):
             detail = {**detail, "url": sanitized_url}

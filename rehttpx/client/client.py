@@ -1,1629 +1,785 @@
-"""
-Client module providing the core Client for making HTTP requests.
+from __future__ import annotations
 
-This module contains the main Client class which serves as the primary interface
-for making HTTP requests with rehttpx. The client manages the middleware chain, handles
-request/response processing, and provides convenient methods for different HTTP verbs.
-
-Key features:
-- Asynchronous HTTP client with middleware support
-- Robust error handling with configurable error responses
-- Request/response lifecycle hooks via middleware
-- Automatic response parsing into Pydantic models
-- Comprehensive metrics collection
-- Context manager support for resource management
-"""
-
-import logging
-import time
-import uuid
-from types import TracebackType
-from typing import Any, Callable, Dict, List, Optional, Type, TypeVar, Union
+import ssl
+import typing
+from contextlib import asynccontextmanager
+from typing import TypedDict
 
 import httpx
-from pydantic import BaseModel, HttpUrl
-from urllib.parse import urljoin
-
-from ..errors.logging import log_http_error
-from .logging import log_http_response, log_request_complete, log_request_error
-from ..logging import _mask_sensitive_values, DEFAULT_SENSITIVE_HEADERS
-from ..middleware.interface import Middleware
-from ..middleware.chain import MiddlewareChain
-from ..middleware.context import RequestContext
-from ..config import ClientConfig, TimeoutConfig
-from ..errors import (
-    ErrorHandler,
-    HTTPError,
-    ValidationError,
+from httpx import (
+    URL,
+    AsyncClient,
+    Cookies,
+    Headers,
+    Limits,
+    Timeout,
+    USE_CLIENT_DEFAULT,
+    QueryParams,
 )
-from ..cache.middleware import CacheMiddleware
-from ..rate_limit.middleware import RateLimitMiddleware
-from ..retry.middleware import RetryMiddleware
+from httpx._client import UseClientDefault
+from httpx._config import (
+    DEFAULT_LIMITS,
+    DEFAULT_MAX_REDIRECTS,
+    DEFAULT_TIMEOUT_CONFIG,
+    TimeoutTypes,
+)
+from httpx._transports.base import AsyncBaseTransport
+from httpx._types import (
+    AuthTypes,
+    CertTypes,
+    CookieTypes,
+    HeaderTypes,
+    ProxyTypes,
+    QueryParamTypes,
+    RequestContent,
+    RequestData,
+    RequestExtensions,
+    RequestFiles,
+    URLTypes,
+)
+
 from .request import Request
 from .response import Response
-from .result import Result
+from .. import (
+    RetryConfig,
+    CacheConfig,
+    RateLimitConfig,
+    Middleware,
+    MiddlewareChain,
+    RequestContext,
+    CacheMiddleware,
+    RateLimitMiddleware,
+)
+from ..errors.exceptions import RequestError
+from ..errors.handler import handle_exception
+from ..retry.middleware import RetryMiddleware
 
-logger = logging.getLogger("rehttpx")
 
-# Type variables for middleware and models
-MiddlewareT = TypeVar("MiddlewareT", bound=Middleware)  # For middleware retrieval
-ResponseModelT = TypeVar(
-    "ResponseModelT", bound=BaseModel
-)  # For response model parsing
+class _ReClientDescriptor:
+    """Property descriptor that returns a new ReClient with the current instance as parent."""
+
+    def __get__(
+        self, obj: "ReClient | None", objtype: type["ReClient"] | None = None
+    ) -> "_ReClientDescriptor | ReClient":
+        if obj is None:
+            # Accessed from class, return the descriptor itself
+            return self
+
+        # Accessed from instance, return a child client with obj as parent
+        if isinstance(obj, ReClient):
+            # Create a new child client with obj as parent
+            # Don't pass the client parameter to ensure a new httpx.AsyncClient is created
+            child_params = obj._specified_params.copy()
+            return ReClient(parent=obj, **child_params)
+        else:
+            # If accessed from a non-ReClient instance, we can't create a child
+            # Return self as-is
+            return self
 
 
-class Client:
-    """
-    The main asynchronous HTTP client class for making HTTP requests.
+class ClientParams(TypedDict):
+    auth: AuthTypes | None
+    params: QueryParamTypes | None
+    headers: HeaderTypes | None
+    cookies: CookieTypes | None
+    verify: ssl.SSLContext | str | bool
+    cert: CertTypes | None
+    http1: bool
+    http2: bool
+    proxy: ProxyTypes | None
+    mounts: typing.Mapping[str, AsyncBaseTransport | None] | None
+    timeout: TimeoutTypes
+    follow_redirects: bool
+    limits: Limits
+    max_redirects: int
+    event_hooks: typing.Mapping[str, list[typing.Callable]] | None
+    base_url: URLTypes
+    transport: AsyncBaseTransport | None
+    trust_env: bool
+    default_encoding: str | typing.Callable[[bytes], str]
 
-    Client is a flexible, middleware-based HTTP client built on top of httpx
-    that provides advanced features like caching, rate limiting,
-    automatic retries, and metrics collection. It handles the entire request/response
-    lifecycle with comprehensive error handling and response parsing capabilities.
 
-    Features:
-    - Asynchronous HTTP requests with asyncio support
-    - Robust middleware pipeline for request/response processing
-    - Automatic response parsing into Pydantic models
-    - Configurable error handling and retries
-    - Built-in caching with Redis and in-memory backends
-    - Rate limiting and throttling
-    - Circuit breaker pattern implementation
-    - Detailed metrics collection and reporting
-    - Context manager support for proper resource cleanup
-
-    Basic usage:
-    ```python
-    from rehttpx import Client, ClientConfig
-
-    async def main():
-        # Create a client with default configuration
-        config = ClientConfig(base_url="https://api.example.com")
-        async with Client(config=config) as client:
-            # Make a GET request
-            result = await client.get("/users")
-
-            # Check for successful response
-            if result.error:
-                print(f"Error: {result.error}")
-            else:
-                print(f"Status code: {result.response.status_code}")
-                print(f"Response: {result.response.content}")
-    ```
-
-    The client integrates several middleware components that can be configured
-    through the ClientConfig object passed during initialization.
-    """
-
-    # Public attributes
-    id: uuid.UUID
-    config: ClientConfig  # Client configuration settings
-    error_handler: ErrorHandler  # Error handling component
-
-    # Private implementation details
-    _http_client: httpx.AsyncClient  # Underlying httpx client
-    _middleware_chain: MiddlewareChain  # Ordered chain of middleware components
-    _is_closed: bool  # Track client closure state
-    _client_id: str  # Unique client identifier
-
+class ReClient:
     def __init__(
         self,
-        config: ClientConfig,
-        override_middlewares: Optional[List[Middleware]] = None,
-        error_handler: Optional[ErrorHandler] = None,
-        client_id: Optional[str] = None,
-        _httpx_client_instance: Optional[httpx.AsyncClient] = None,
-    ):
-        """
-        Initializes the Client.
+        *,
+        retry: RetryConfig | UseClientDefault | None = USE_CLIENT_DEFAULT,
+        cache: CacheConfig | UseClientDefault | None = USE_CLIENT_DEFAULT,
+        rate_limit: RateLimitConfig | UseClientDefault | None = USE_CLIENT_DEFAULT,
+        middleware: typing.Sequence[Middleware] | None = None,
+        auth: AuthTypes | None = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        verify: ssl.SSLContext | str | bool = True,
+        cert: CertTypes | None = None,
+        http1: bool = True,
+        http2: bool = False,
+        proxy: ProxyTypes | None = None,
+        mounts: typing.Mapping[str, AsyncBaseTransport | None] | None = None,
+        timeout: TimeoutTypes = DEFAULT_TIMEOUT_CONFIG,
+        follow_redirects: bool = False,
+        limits: Limits = DEFAULT_LIMITS,
+        max_redirects: int = DEFAULT_MAX_REDIRECTS,
+        event_hooks: typing.Mapping[str, list[typing.Callable]] | None = None,
+        base_url: URLTypes = "",
+        transport: AsyncBaseTransport | None = None,
+        trust_env: bool = True,
+        default_encoding: str | typing.Callable[[bytes], str] = "utf-8",
+        client: httpx.AsyncClient | None = None,
+        parent: "ReClient | None" = None,
+    ) -> None:
+        self.retry = retry
+        self.cache = cache
+        self.rate_limit = rate_limit
+        self.middleware = middleware[:] if middleware is not None else []
 
-        Args:
-            config: The client configuration object.
-            override_middlewares: Optional list to replace the default middleware chain.
-            error_handler: Optional custom error handler instance.
-            client_id: Optional unique ID for this client instance (for shared state).
-            _httpx_client_instance: For internal use or testing.
-        """
-        self.id = uuid.uuid4()
-        self.config = config
-        self.error_handler = error_handler or ErrorHandler()
-        self._client_id = client_id or f"client_{uuid.uuid4().hex[:8]}"
-
-        # Build middleware chain
-        self._middleware_chain = self._build_middleware_chain(override_middlewares)
-
-        # Initialize httpx client
-        self._http_client = _httpx_client_instance or self._create_httpx_client()
-        self._is_closed = False
-
-    def _build_middleware_chain(
-        self, override_middlewares: Optional[List[Middleware]]
-    ) -> MiddlewareChain:
-        """
-        Build the middleware chain based on configuration.
-
-        Args:
-            override_middlewares: Optional custom middleware list to use instead of config-based.
-
-        Returns:
-            Configured MiddlewareChain with appropriate middleware components.
-        """
-        if override_middlewares is not None:
-            logger.info(
-                f"Using {len(override_middlewares)} custom middleware components"
-            )
-            return MiddlewareChain(override_middlewares)
-
-        # Create middleware chain using factory pattern
-        middleware_factory = self._get_middleware_factory()
-        middleware_list = middleware_factory.create_middleware_chain()
-        middleware_chain = MiddlewareChain(middleware_list)
-
-        logger.info(
-            f"Initialized middleware chain with {len(middleware_chain)} components"
-        )
-        return middleware_chain
-
-    def _get_middleware_factory(self) -> "_MiddlewareFactory":
-        """
-        Create a middleware factory for building the middleware chain.
-
-        Returns:
-            A middleware factory instance.
-        """
-        return _MiddlewareFactory(self)
-
-    def _create_httpx_client(self) -> httpx.AsyncClient:
-        """
-        Create and configure the internal httpx client.
-
-        This method sets up the httpx.AsyncClient with connection pooling, timeouts,
-        authentication, and other settings from the configuration.
-
-        Returns:
-            Configured httpx.AsyncClient instance with properly configured connection settings.
-        """
-        timeout = self._configure_timeout()
-        headers = self.config.default_headers or {}
-
-        # Configure connection pooling limits
-        conn_config = self.config.connection
-        limits = httpx.Limits(
-            max_connections=conn_config.max_connections,
-            max_keepalive_connections=conn_config.max_keepalive_connections,
-            keepalive_expiry=conn_config.keepalive_expiry,
-        )
-
-        # Log connection pooling settings
-        logger.debug(
-            f"Configuring connection pool: max={conn_config.max_connections}, "
-            f"keepalive={conn_config.max_keepalive_connections}, "
-            f"expiry={conn_config.keepalive_expiry}s"
-        )
-
-        # Configure HTTP/2 support if enabled
-        http2 = conn_config.http2
-        if http2:
-            logger.debug("HTTP/2 support enabled")
-
-        # Configure transport parameters
-        transport_kwargs: Dict[str, Any] = {}
-
-        # Configure per-host connection limits if specified
-        if conn_config.max_connections_per_host is not None:
-            # HTTP/1.1 transport
-            transport_kwargs["http1"] = {
-                "max_keepalive_connections_per_host": (
-                    conn_config.http1_max_connections_per_host
-                    or conn_config.max_connections_per_host
-                )
-            }
-
-            # HTTP/2 transport (if enabled)
-            if http2:
-                transport_kwargs["http2"] = {
-                    "max_streams_per_connection": (
-                        conn_config.http2_max_connections_per_host
-                        or conn_config.max_connections_per_host
-                    )
-                }
-
-            logger.debug(
-                f"Configured per-host connection limits: "
-                f"HTTP/1.1={transport_kwargs.get('http1', {}).get('max_keepalive_connections_per_host')}, "
-                f"HTTP/2={transport_kwargs.get('http2', {}).get('max_streams_per_connection')}"
-            )
-
-        # Configure local network binding if specified
-        if conn_config.local_address:
-            transport_kwargs["local_address"] = conn_config.local_address
-            logger.debug(f"Using local network address: {conn_config.local_address}")
-
-        # Configure Unix Domain Socket if specified
-        if conn_config.uds:
-            transport_kwargs["uds"] = conn_config.uds
-            logger.debug(f"Using Unix Domain Socket: {conn_config.uds}")
-
-        # Configure network interface if specified
-        if conn_config.network_interface:
-            transport_kwargs["network_interface"] = conn_config.network_interface
-            logger.debug(f"Using network interface: {conn_config.network_interface}")
-
-        # Configure connection retry settings
-        if conn_config.retries > 0:
-            transport_kwargs["retries"] = conn_config.retries
-            logger.debug(f"Connection establishment retries: {conn_config.retries}")
-
-        # Configure proxy settings if provided
-        if self.config.proxy:
-            proxy_config = self.config.proxy
-
-            # Configure proxies through the transport
-            if proxy_config.url:
-                proxy_url = str(proxy_config.url)
-                logger.debug(f"Using proxy server: {proxy_url}")
-
-                proxy_headers = proxy_config.headers or {}
-
-                # Create proxy instance with headers if needed
-                if proxy_headers:
-                    logger.debug("Adding custom headers to proxy")
-                    transport_kwargs["proxy"] = httpx.Proxy(
-                        url=proxy_url, headers=proxy_headers
-                    )
-                else:
-                    transport_kwargs["proxy"] = proxy_url
-
-            # Configure no_proxy entries
-            if proxy_config.no_proxy:
-                no_proxy_list = proxy_config.no_proxy
-                transport_kwargs["no_proxy"] = no_proxy_list
-                logger.debug(f"Configured no_proxy entries: {', '.join(no_proxy_list)}")
-
-            # Trust environment variables if specified
-            transport_kwargs["trust_env"] = proxy_config.trust_env
-
-            if proxy_config.trust_env and not proxy_config.url:
-                logger.debug("Using environment variables for proxy configuration")
-
-        # Configure TLS/SSL settings if provided
-        if self.config.tls:
-            tls_config = self.config.tls
-
-            # Configure verification
-            verify = tls_config.verify
-            if verify is False:
-                logger.warning(
-                    "SSL certificate verification is disabled. "
-                    "This is insecure and should not be used in production."
-                )
-
-            # Configure SSL context if provided
-            if tls_config.ssl_context:
-                transport_kwargs["ssl_context"] = tls_config.ssl_context
-                logger.debug("Using custom SSL context")
-
-            # Configure client certificate
-            if tls_config.cert:
-                cert = tls_config.cert
-                if isinstance(cert, tuple):
-                    logger.debug("Using client certificate with separate key file")
-                else:
-                    logger.debug("Using client certificate for mutual TLS")
-
-            # Configure HTTP/2 upgrade if specified
-            if tls_config.http2_upgrade is not None:
-                # Override the connection config http2 setting
-                http2 = tls_config.http2_upgrade
-                logger.debug(f"HTTP/2 upgrade over TLS: {http2}")
-
-            # Configure trust_env for SSL
-            if "trust_env" not in transport_kwargs:
-                transport_kwargs["trust_env"] = tls_config.trust_env
-
-            # Add any additional CA certificates
-            if tls_config.ca_certs:
-                for ca_cert in tls_config.ca_certs:
-                    logger.debug(f"Using additional CA certificate: {ca_cert}")
-
-        # Add TLS verification settings to main client args if specified
-        client_kwargs: Dict[str, Any] = {
-            "base_url": str(self.config.base_url),
-            "timeout": timeout,
+        # Store originally specified parameters
+        self._specified_params: ClientParams = {
+            "auth": auth,
+            "params": params,
             "headers": headers,
-            "auth": self.config.auth,
-            "follow_redirects": self.config.follow_redirects,
-            "limits": limits,
+            "cookies": cookies,
+            "verify": verify,
+            "cert": cert,
+            "http1": http1,
             "http2": http2,
+            "proxy": proxy,
+            "mounts": mounts,
+            "timeout": timeout,
+            "follow_redirects": follow_redirects,
+            "limits": limits,
+            "max_redirects": max_redirects,
+            "event_hooks": event_hooks,
+            "base_url": base_url,
+            "transport": transport,
+            "trust_env": trust_env,
+            "default_encoding": default_encoding,
         }
 
-        # Add verification and cert settings from TLS config if present
-        if self.config.tls:
-            client_kwargs["verify"] = self.config.tls.verify
-
-            if self.config.tls.cert:
-                client_kwargs["cert"] = self.config.tls.cert
-
-        # Add transport with all other transport-specific settings
-        if transport_kwargs:
-            client_kwargs["transport"] = httpx.AsyncHTTPTransport(**transport_kwargs)
-
-        # Create and return the configured client with all settings
-        return httpx.AsyncClient(**client_kwargs)
-
-    def _configure_timeout(self) -> httpx.Timeout:
-        """
-        Configure httpx timeout settings based on configuration.
-
-        The method handles both simple float timeouts and the enhanced TimeoutConfig
-        with granular control over different aspects of the request lifecycle.
-
-        Returns:
-            Configured httpx.Timeout object.
-        """
-        if isinstance(self.config.timeout, float):
-            return httpx.Timeout(self.config.timeout)
-
-        # Use TimeoutConfig with enhanced options
-        timeout_config = self.config.timeout
-
-        # HTTPX expects these parameters in a specific way
-        if timeout_config.total is not None:
-            # If total is specified, create a timeout with total value
-            return httpx.Timeout(timeout_config.total)
+        if client is not None:
+            passed_args = {
+                "auth": auth is not None,
+                "params": params is not None,
+                "headers": headers is not None,
+                "cookies": cookies is not None,
+                "verify": verify is not True,
+                "cert": cert is not None,
+                "http1": http1 is not True,
+                "http2": http2 is not False,
+                "proxy": proxy is not None,
+                "mounts": mounts is not None,
+                "timeout": timeout != DEFAULT_TIMEOUT_CONFIG,
+                "follow_redirects": follow_redirects is not False,
+                "limits": limits != DEFAULT_LIMITS,
+                "max_redirects": max_redirects != DEFAULT_MAX_REDIRECTS,
+                "event_hooks": event_hooks is not None,
+                "base_url": base_url != "",
+                "transport": transport is not None,
+                "trust_env": trust_env is not True,
+                "default_encoding": default_encoding != "utf-8",
+                "parent": parent is not None,
+            }
+            if any(passed_args.values()):
+                conflicting = [arg for arg, passed in passed_args.items() if passed]
+                raise ValueError(
+                    f"Cannot specify `client` and other parameters: {', '.join(conflicting)}"
+                )
+            self._client = client
         else:
-            # Otherwise, create a timeout with individual values
-            return httpx.Timeout(
-                connect=timeout_config.connect,
-                read=timeout_config.read,
-                write=timeout_config.write,
-                pool=timeout_config.pool,
+            # Merge configuration from parent if provided
+            if parent is not None:
+                # Merge base_url
+                if base_url == "":
+                    base_url = parent._specified_params["base_url"]
+                elif parent._specified_params["base_url"]:
+                    parent_url = URL(parent._specified_params["base_url"])
+                    child_url = URL(base_url)
+                    base_url = parent_url.join(child_url)
+
+                # Merge headers
+                if headers is None:
+                    headers = parent._specified_params["headers"]
+                else:
+                    parent_headers = parent._specified_params["headers"]
+                    if parent_headers is not None:
+                        merged_headers = Headers(parent_headers)
+                        merged_headers.update(headers)
+                        headers = merged_headers
+
+                # Merge cookies
+                if cookies is None:
+                    cookies = parent._specified_params["cookies"]
+                else:
+                    parent_cookies = parent._specified_params["cookies"]
+                    if parent_cookies is not None:
+                        merged_cookies = Cookies(parent_cookies)
+                        merged_cookies.update(cookies)
+                        cookies = merged_cookies
+
+                # Merge params
+                if params is None:
+                    params = parent._specified_params["params"]
+                else:
+                    parent_params = parent._specified_params["params"]
+                    if parent_params is not None:
+                        merged_params = QueryParams(parent_params)
+                        merged_params.update(params)
+                        params = merged_params
+
+                # Use parent values as defaults for other parameters
+                if auth is None:
+                    auth = parent._specified_params["auth"]
+                if verify is True:
+                    verify = parent._specified_params["verify"]
+                if cert is None:
+                    cert = parent._specified_params["cert"]
+                if proxy is None:
+                    proxy = parent._specified_params["proxy"]
+                if timeout == DEFAULT_TIMEOUT_CONFIG:
+                    timeout = parent._specified_params["timeout"]
+                if follow_redirects is False:
+                    follow_redirects = parent._specified_params["follow_redirects"]
+                if limits == DEFAULT_LIMITS:
+                    limits = parent._specified_params["limits"]
+                if max_redirects == DEFAULT_MAX_REDIRECTS:
+                    max_redirects = parent._specified_params["max_redirects"]
+                if event_hooks is None:
+                    event_hooks = parent._specified_params["event_hooks"]
+                if trust_env is True:
+                    trust_env = parent._specified_params["trust_env"]
+                if default_encoding == "utf-8":
+                    default_encoding = parent._specified_params["default_encoding"]
+
+            self._client = AsyncClient(
+                auth=auth,
+                params=params,
+                headers=headers,
+                cookies=cookies,
+                verify=verify,
+                cert=cert,
+                http1=http1,
+                http2=http2,
+                proxy=proxy,
+                mounts=mounts,
+                timeout=timeout,
+                follow_redirects=follow_redirects,
+                limits=limits,
+                max_redirects=max_redirects,
+                event_hooks=event_hooks,
+                base_url=base_url,
+                transport=transport,
+                trust_env=trust_env,
+                default_encoding=default_encoding,
             )
 
-    def _get_request_timeout(
-        self, kwargs: Dict[str, Any], context: Optional[RequestContext] = None
-    ) -> Optional[httpx.Timeout]:
-        """
-        Get the timeout configuration for a specific request.
+    def __getattribute__(self, name: str) -> typing.Any:
+        """Override attribute access to handle dynamically assigned ReClient instances as descriptors."""
+        # Get the attribute normally first
+        attr = super().__getattribute__(name)
 
-        This method handles per-request timeout overrides, applying them on top of
-        the client's default timeout configuration. It prioritizes:
-        1. Explicit timeout in the function kwargs
-        2. Timeout stored in the request context config
-           (e.g., set by retry middleware during retries)
-        3. Default client timeout
+        # If it's a ReClient instance and not one of our core attributes, treat it as a descriptor
+        if (
+            isinstance(attr, ReClient)
+            and name not in ("_specified_params", "_client")
+            and not name.startswith("_")
+        ):
+            # Call the descriptor's __get__ method with self as the instance
+            return attr.__get__(self, type(self))
 
-        Args:
-            kwargs: The keyword arguments passed to the request method.
-            context: Optional request context which may contain timeout configuration.
+        return attr
 
-        Returns:
-            Configured httpx.Timeout object or None if no override is specified.
-        """
-        # First check if timeout is provided in the request kwargs
-        request_timeout = kwargs.pop("timeout", None)
+    def __set_name__(self, owner: type, name: str) -> None:
+        """Called when this ReClient is assigned as a class attribute."""
+        self._attr_name = name
 
-        # If not in kwargs, check if it's in the request context config
-        if request_timeout is None and context is not None:
-            request_context_timeout = context.request.config.get("timeout")
-            if request_context_timeout is not None:
-                logger.debug(
-                    f"Using timeout from request context: {request_context_timeout}"
-                )
-                request_timeout = request_context_timeout
+    def __get__(self, obj: typing.Any, objtype: type | None = None) -> "ReClient":
+        """Descriptor protocol: return a child client when accessed as an attribute."""
+        if obj is None:
+            # Accessed from class, return the descriptor itself
+            return self
 
-        # If no timeout specified, use default client timeout
-        if request_timeout is None:
-            return None
+        # Accessed from instance, return a child client with obj as parent
+        if isinstance(obj, ReClient):
+            # Create a new child client with obj as parent
+            # Don't pass the client parameter to ensure a new httpx.AsyncClient is created
+            child_params = self._specified_params.copy()
+            return ReClient(parent=obj, **child_params)
+        else:
+            # If accessed from a non-ReClient instance, we can't create a child
+            # Return self as-is
+            return self
 
-        # Simple float timeout
-        if isinstance(request_timeout, (int, float)):
-            return httpx.Timeout(request_timeout)
+    @property
+    def specified_params(self) -> dict[str, typing.Any]:
+        """Return the originally specified parameters for this client."""
+        return self._specified_params.copy()  # type: ignore
 
-        # Handle TimeoutConfig instance
-        if isinstance(request_timeout, TimeoutConfig):
-            # HTTPX expects these parameters in a specific way
-            if request_timeout.total is not None:
-                # If total is specified, create a timeout with total value
-                return httpx.Timeout(request_timeout.total)
-            else:
-                # Otherwise, create a timeout with individual values
-                return httpx.Timeout(
-                    connect=request_timeout.connect,
-                    read=request_timeout.read,
-                    write=request_timeout.write,
-                    pool=request_timeout.pool,
-                )
+    @property
+    def headers(self) -> Headers:
+        return self._client.headers
 
-        # Pass through if it's already an httpx.Timeout object
-        if isinstance(request_timeout, httpx.Timeout):
-            return request_timeout
+    @headers.setter
+    def headers(self, headers: HeaderTypes) -> None:
+        self._client.headers = Headers(headers)
 
-        # For any other type, log a warning and use client default
-        logger.warning(
-            f"Ignoring invalid timeout type: {type(request_timeout)}. "
-            f"Expected float, TimeoutConfig, or httpx.Timeout."
+    @property
+    def cookies(self) -> Cookies:
+        return self._client.cookies
+
+    @cookies.setter
+    def cookies(self, cookies: CookieTypes) -> None:
+        self._client.cookies = Cookies(cookies)
+
+    @property
+    def params(self) -> QueryParamTypes:
+        return self._client.params
+
+    @params.setter
+    def params(self, params: QueryParamTypes) -> None:
+        self._client.params = params  # type: ignore
+
+    @property
+    def timeout(self) -> Timeout:
+        return self._client.timeout
+
+    @timeout.setter
+    def timeout(self, timeout: TimeoutTypes) -> None:
+        self._client.timeout = Timeout(timeout)
+
+    @property
+    def base_url(self) -> URL:
+        return self._client.base_url
+
+    @base_url.setter
+    def base_url(self, url: URLTypes) -> None:
+        self._client.base_url = URL(url)
+
+    @property
+    def auth(self) -> AuthTypes:
+        return self._client.auth  # type: ignore
+
+    @auth.setter
+    def auth(self, auth: AuthTypes) -> None:
+        self._client.auth = auth  # type: ignore
+
+    @property
+    def max_redirects(self) -> int:
+        return self._client.max_redirects
+
+    @max_redirects.setter
+    def max_redirects(self, value: int) -> None:
+        self._client.max_redirects = value
+
+    @property
+    def follow_redirects(self) -> bool:
+        return self._client.follow_redirects
+
+    @follow_redirects.setter
+    def follow_redirects(self, value: bool) -> None:
+        self._client.follow_redirects = value
+
+    @property
+    def event_hooks(
+        self,
+    ) -> typing.Mapping[str, list[typing.Callable[..., typing.Any]]]:
+        return self._client.event_hooks
+
+    @event_hooks.setter
+    def event_hooks(
+        self, hooks: typing.Mapping[str, list[typing.Callable[..., typing.Any]]]
+    ) -> None:
+        self._client.event_hooks = hooks  # type: ignore
+
+    @property
+    def is_closed(self) -> bool:
+        return self._client.is_closed
+
+    @property
+    def trust_env(self) -> bool:
+        return self._client.trust_env
+
+    with_ = _ReClientDescriptor()
+
+    def build_request(
+        self,
+        method: str,
+        url: URLTypes,
+        *,
+        content: RequestContent | None = None,
+        data: RequestData | None = None,
+        files: RequestFiles | None = None,
+        json: typing.Any = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Request:
+        retry = self.retry
+        parent = self.parent
+        while isinstance(retry, UseClientDefault) and parent is not None:
+            retry = parent.retry
+            parent = parent.parent
+        if isinstance(retry, UseClientDefault):
+            retry = RetryConfig()
+
+        cache = self.cache
+        parent = self.parent
+        while isinstance(cache, UseClientDefault) and parent is not None:
+            cache = parent.cache
+            parent = parent.parent
+        if isinstance(cache, UseClientDefault):
+            cache = CacheConfig()
+
+        rate_limit = self.rate_limit
+        parent = self.parent
+        while isinstance(rate_limit, UseClientDefault) and parent is not None:
+            rate_limit = parent.rate_limit
+            parent = parent.parent
+        if isinstance(rate_limit, UseClientDefault):
+            rate_limit = RateLimitConfig()
+
+        url = self._client._merge_url(url)
+        headers = self._client._merge_headers(headers)
+        cookies = self._client._merge_cookies(cookies)
+        params = self._client._merge_queryparams(params)
+        extensions = {} if extensions is None else extensions
+        if "timeout" not in extensions:
+            timeout = (
+                self.timeout
+                if isinstance(timeout, UseClientDefault)
+                else Timeout(timeout)
+            )
+            extensions = dict(**extensions, timeout=timeout.as_dict())
+        return Request(
+            method,
+            url,
+            retry=retry,
+            cache=cache,
+            rate_limit=rate_limit,
+            content=content,
+            data=data,
+            files=files,
+            json=json,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            extensions=extensions,
         )
-        return None
+
+    def build_middleware_chain(self, request: Request):
+        middleware: list[Middleware] = []
+        parent = self.parent
+        while parent is not None:
+            middleware = parent.middleware[:] + middleware
+            parent = parent.parent
+        middleware.extend(self.middleware)
+
+        if request.cache:
+            middleware.append(CacheMiddleware(request.cache))
+        if request.retry:
+            middleware.append(RetryMiddleware(request.retry))
+        if request.rate_limit:
+            middleware.append(RateLimitMiddleware(request.rate_limit))
+        return MiddlewareChain(middleware)
+
+    async def send(
+        self,
+        request: Request,
+        *,
+        stream: bool = False,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+    ) -> Response:
+        if stream:
+            raise NotImplementedError
+
+        ctx = RequestContext(
+            client=self,
+            request=request,
+        )
+        chain = self.build_middleware_chain(request)
+
+        async def make_request(context: RequestContext) -> RequestContext:
+            try:
+                httpx_response = await self._client.send(
+                    context.request,
+                    stream=stream,
+                    auth=auth,
+                    follow_redirects=follow_redirects,
+                )
+                context.response = Response(httpx_response)
+            except Exception as exc:
+                context.error = handle_exception(context.request, exc)
+                raise context.error
+            return context
+
+        await chain.initialize()
+        ctx = await chain.invoke(ctx, make_request)
+        await chain.shutdown()
+
+        if not ctx.response:
+            if ctx.error is None:
+                ctx.error = RequestError("No response received")
+            raise ctx.error
+        return ctx.response
 
     async def request(
         self,
         method: str,
-        url: str,
+        url: URLTypes,
         *,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        raise_for_status: Optional[bool] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Core method for making HTTP requests with middleware processing and error handling.
-
-        This is the primary method used by all convenience methods (get, post, etc.) to execute
-        HTTP requests. It manages the full request lifecycle including middleware processing,
-        sending the HTTP request, handling responses, and error management.
-
-        Features:
-        - Full middleware pipeline processing
-        - Automatic response parsing into Pydantic models
-        - Comprehensive error handling
-        - Metrics collection
-        - Support for all HTTPX parameters
-
-        Args:
-            method: HTTP method (e.g., "GET", "POST", "PUT").
-            url: Request URL (absolute or relative to base_url).
-            response_model: Optional Pydantic model to parse the response into.
-            raise_for_status: Optional override for the config's raise_for_status setting.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments passed to HTTPX, including:
-                - headers: Dict of HTTP headers to send
-                - params: Dict or list of tuples for query parameters
-                - json: Data to send as JSON in the request body
-                - data: Form data to send in the request
-                - files: Files to send in the request
-                - cookies: Dict of cookies to send
-                - auth: Authentication tuple or object
-
-        Returns:
-            A Result object containing:
-                - response: The HTTP response (if successful)
-                - data: The parsed response data (if response_model was provided)
-                - error: Any error that occurred (if unsuccessful)
-                - metrics: Timing and performance metrics for the request
-
-        Raises:
-            HTTPError: If an unhandled error occurs and raise_for_status is True.
-            ValidationError: If response model validation fails and raise_for_status is True.
-            RequestTimeoutError: If the request times out based on specified timeout settings.
-        """
-        # Setup the request context and handle the timeout
-        if timeout is not None:
-            kwargs["timeout"] = timeout
-        context = self._prepare_request_context(method, url, raise_for_status, kwargs)
-
-        # Execute the request through the middleware chain and process any responses
-        result = await self._execute_request_pipeline(context, kwargs, response_model)
-
-        return result
-
-    async def _execute_request_pipeline(
-        self,
-        context: RequestContext,
-        kwargs: Dict[str, Any],
-        response_model: Optional[Type[BaseModel]] = None,
-    ) -> Result:
-        """
-        Execute the complete request pipeline, from middleware processing to response parsing.
-
-        This method handles:
-        1. Processing the request through middleware chain
-        2. Making the actual HTTP request if no middleware short-circuits
-        3. Handling errors according to configuration
-        4. Parsing responses into models if requested
-        5. Recording metrics
-
-        Args:
-            context: The prepared request context
-            kwargs: Additional arguments for the request
-            response_model: Optional model to parse the response into
-
-        Returns:
-            A Result object with response, data, error, and metrics
-
-        Raises:
-            HTTPError: If an error occurs and raise_for_status is True
-            ValidationError: If response validation fails and raise_for_status is True
-        """
-        # Log pipeline start with request details
-        logger.debug(
-            f"[{context.request.id}] Starting request pipeline: {context.request.method} {context.request.url_str}"
+        content: RequestContent | None = None,
+        data: RequestData | None = None,
+        files: RequestFiles | None = None,
+        json: typing.Any = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
+        request = self.build_request(
+            method=method,
+            url=url,
+            content=content,
+            data=data,
+            files=files,
+            json=json,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            timeout=timeout,
+            extensions=extensions,
         )
+        return await self.send(request, auth=auth, follow_redirects=follow_redirects)
 
-        # Log request body if present and debug logging enabled
-        if logger.isEnabledFor(logging.DEBUG):
-            body = kwargs.get("json") or kwargs.get("data")
-            if body:
-                body_type = "JSON" if "json" in kwargs else "form data"
-                body_preview = str(body)
-                if len(body_preview) > 200:
-                    body_preview = body_preview[:200] + "..."
-                logger.debug(
-                    f"[{context.request.id}] Request {body_type}: {body_preview}"
-                )
-
-        # Create a final handler function that will make the actual HTTP request
-        async def make_http_request(ctx: RequestContext) -> RequestContext:
-            await self._make_http_request(ctx, kwargs)
-            return ctx
-
-        # Process the middleware chain
-        pipeline_start_time = time.monotonic()
-        try:
-            context = await self._middleware_chain.invoke(context)
-
-            # If no response in context after middleware, make the HTTP request
-            if context.response is None and context.error is None:
-                await make_http_request(context)
-        except Exception as e:
-            # If an error wasn't already set in the context, set it now
-            if context.error is None:
-                context.error = e
-
-            # Not re-raising here as we'll handle the error in the result creation
-
-        # Create the result object
-        result = self._create_result(context)
-
-        # Handle errors based on configuration
-        final_raise_for_status = context.request.config.get(
-            "raise_for_status", self.config.raise_for_status
-        )
-        if result.error:
-            logger.debug(
-                f"[{context.request.id}] Error occurred: {type(result.error).__name__}, raise_for_status={final_raise_for_status}"
-            )
-            if final_raise_for_status:
-                logger.debug(
-                    f"[{context.request.id}] Raising error to caller (raise_for_status=True)"
-                )
-                raise result.error
-
-        # Parse response into model if needed
-        if response_model and result.response and not result.error:
-            logger.debug(
-                f"[{context.request.id}] Parsing response into {response_model.__name__} model"
-            )
-            self._parse_response_model(result, response_model, context)
-
-        # Record metrics
-        await self._record_request_metrics(result, context)
-
-        # Log pipeline completion with timing
-        pipeline_duration = (time.monotonic() - pipeline_start_time) * 1000
-        logger.debug(
-            f"[{context.request.id}] Request pipeline completed in {pipeline_duration:.2f}ms: "
-            f"{context.request.method} {context.request.url_str} "
-            f"{'→ ' + str(result.response.status_code) if result.response else '(no response)'}"
-        )
-
-        return result
-
-    def _prepare_request_context(
+    @asynccontextmanager  # type: ignore
+    async def stream(
         self,
         method: str,
-        url: str,
-        raise_for_status: Optional[bool],
-        kwargs: Dict[str, Any],
-    ) -> RequestContext:
-        """
-        Prepare the request context for processing.
-
-        Args:
-            method: HTTP method to use.
-            url: URL to request.
-            raise_for_status: Whether to raise exceptions for HTTP errors.
-            kwargs: Additional request parameters.
-
-        Returns:
-            Initialized RequestContext.
-        """
-        # Resolve the full URL
-        full_url_str = self._resolve_url(url)
-        logger.debug(f"Resolved URL: {url} → {full_url_str}")
-
-        # Create Request object
-        request = Request(
-            method=method,
-            url=HttpUrl(full_url_str),
-            headers=kwargs.get("headers", {}),
-            params=kwargs.get("params"),
-            content=None,  # Will be set by httpx
-        )
-
-        # Log headers with sensitive data masked
-        if logger.isEnabledFor(logging.DEBUG) and kwargs.get("headers"):
-            masked_headers = _mask_sensitive_values(
-                kwargs.get("headers", {}), DEFAULT_SENSITIVE_HEADERS
-            )
-            logger.debug(f"Request headers: {masked_headers}")
-
-        # Create RequestContext
-        context = RequestContext(
-            request=request,
-            config=self.config,
-            client=self,
-        )
-
-        # Store raise_for_status setting
-        final_raise_for_status = (
-            raise_for_status
-            if raise_for_status is not None
-            else self.config.raise_for_status
-        )
-        context.request.config["raise_for_status"] = final_raise_for_status
-
-        # Store any per-request timeout value
-        if "timeout" in kwargs:
-            timeout_value = kwargs["timeout"]
-            context.request.config["timeout"] = timeout_value
-            logger.debug(
-                f"[{context.request.id}] Using custom timeout: {timeout_value}"
-            )
-
-        # Log context creation
-        logger.debug(
-            f"[{context.request.id}] Created request context: {method} {full_url_str} "
-            f"(raise_for_status={final_raise_for_status})"
-        )
-
-        return context
-
-    def _resolve_url(self, url: str) -> str:
-        """
-        Resolve a URL against the base URL if it's relative.
-
-        Args:
-            url: URL string to resolve.
-
-        Returns:
-            Fully resolved URL string.
-        """
-        if isinstance(url, str) and not url.startswith(("http://", "https://")):
-            # It's a relative path, join with base_url
-            return urljoin(str(self.config.base_url), url.lstrip("/"))
-
-        # It's already an absolute URL
-        return str(url)
-
-    async def _make_http_request(
-        self, context: RequestContext, kwargs: Dict[str, Any]
-    ) -> None:
-        """
-        Execute the HTTP request and process the response.
-
-        Args:
-            context: The request context.
-            kwargs: Additional arguments to pass to httpx.
-        """
-        # Log request start with detailed information
-        request_method = context.request.method
-        request_url = context.request.url_str
-        logger.debug(
-            f"[{context.request.id}] Making HTTP request: {request_method} {request_url}"
-        )
-
-        # Record request timing
-        request_start_time = time.monotonic()
-
-        try:
-            # Configure the timeout for this specific request
-            request_timeout = self._get_request_timeout(kwargs, context)
-            if request_timeout is not None:
-                timeout_info = (
-                    f"{request_timeout}"
-                    if isinstance(request_timeout, (int, float))
-                    else (
-                        f"connect={request_timeout.connect}s, "
-                        f"read={request_timeout.read}s, "
-                        f"write={request_timeout.write}s, "
-                        f"pool={request_timeout.pool}s"
-                    )
-                )
-                kwargs["timeout"] = request_timeout
-                logger.debug(f"[{context.request.id}] Using timeout: {timeout_info}")
-
-            # Log request details in debug mode
-            if logger.isEnabledFor(logging.DEBUG):
-                log_params = {}
-
-                # Add important request details to log
-                if context.request.params:
-                    param_preview = str(context.request.params)
-                    if len(param_preview) > 100:
-                        param_preview = param_preview[:100] + "..."
-                    log_params["params"] = param_preview
-
-                # Check for auth
-                if kwargs.get("auth") or "Authorization" in context.request.headers:
-                    log_params["auth"] = "***MASKED***"
-
-                # Check for content length
-                if kwargs.get("content") or kwargs.get("json") or kwargs.get("data"):
-                    content_type = "unknown"
-                    if kwargs.get("json"):
-                        content_type = "json"
-                    elif kwargs.get("data"):
-                        content_type = "form"
-                    elif kwargs.get("content"):
-                        content_type = "raw"
-                    log_params["content_type"] = content_type
-
-                if log_params:
-                    logger.debug(
-                        f"[{context.request.id}] Request details: {log_params}"
-                    )
-
-            # Execute the actual request
-            logger.debug(f"[{context.request.id}] Sending request to server...")
-            httpx_response = await self._http_client.request(
-                context.request.method,
-                context.request.url_str,
-                headers=context.request.headers,
-                params=context.request.params,
-                follow_redirects=self.config.follow_redirects,
-                **kwargs,
-            )
-
-            # Calculate request duration
-            request_duration = (time.monotonic() - request_start_time) * 1000
-            logger.debug(
-                f"[{context.request.id}] Received response in {request_duration:.2f}ms: "
-                f"{httpx_response.status_code} {request_method} {request_url}"
-            )
-
-            # Convert httpx response to our Response model
-            logger.debug(
-                f"[{context.request.id}] Converting response to internal format..."
-            )
-            context.response = self._create_response_from_httpx(httpx_response, context)
-
-            # Read the response content
-            await httpx_response.aread()
-
-            # Log response characteristics
-            content_length = (
-                len(context.response.content) if context.response.content else 0
-            )
-            content_type = context.response.headers.get("content-type", "unknown")
-            logger.debug(
-                f"[{context.request.id}] Response details: "
-                f"size={content_length} bytes, type={content_type}"
-            )
-
-            # Log response and check for errors
-            log_http_response(context.request.id, context.error, context.response)
-
-            # Check for error status codes
-            if not context.response.is_success:
-                logger.debug(
-                    f"[{context.request.id}] Response indicates error status: {context.response.status_code}"
-                )
-
-            # Handle response error statuses
-            self.error_handler.handle_response(context.response)
-
-            # Log successful response handling
-            logger.debug(
-                f"[{context.request.id}] Response processing complete: {context.response.status_code}"
-            )
-
-        except HTTPError as e:
-            # Log error handling for our own exception types
-            logger.debug(
-                f"[{context.request.id}] Handling rehttpx HTTPError: {type(e).__name__}: {str(e)}"
-            )
-            self._handle_request_error(context, e, type(e).__name__)
-
-        except httpx.HTTPError as e:
-            # Log error handling for HTTPX library errors
-            logger.debug(
-                f"[{context.request.id}] Handling httpx error: {type(e).__name__}: {str(e)}"
-            )
-            context.error = self.error_handler.handle_exception(context.request, e)
-            log_http_error(
-                context.request.id, context.request, context.error, type(e).__name__
-            )
-
-        except Exception as e:
-            # Log unexpected errors
-            logger.debug(
-                f"[{context.request.id}] Unexpected error during request: {type(e).__name__}: {str(e)}"
-            )
-            self._handle_unexpected_error(context, e)
-
-        finally:
-            # Log request completion with timing
-            request_total_duration = (time.monotonic() - request_start_time) * 1000
-            logger.debug(
-                f"[{context.request.id}] HTTP request processing completed in {request_total_duration:.2f}ms: "
-                f"{request_method} {request_url}"
-            )
-
-    def _create_response_from_httpx(
-        self, httpx_response: httpx.Response, context: RequestContext
-    ) -> Response:
-        """
-        Convert an httpx Response to our Response model.
-
-        Args:
-            httpx_response: The httpx response object.
-            context: The request context.
-
-        Returns:
-            Our Response model.
-        """
-        return Response(
-            status_code=httpx_response.status_code,
-            headers=dict(httpx_response.headers),
-            content=httpx_response.content,
-            encoding=httpx_response.encoding,
-            http_version=httpx_response.http_version,
-            request=context.request,
-            history=self._convert_httpx_history(httpx_response.history),
-        )
-
-    def _handle_request_error(
-        self, context: RequestContext, error: HTTPError, error_type: str
-    ) -> None:
-        """
-        Handle errors that occur during the request.
-
-        Args:
-            context: The request context.
-            error: The error that occurred.
-            error_type: The type of error.
-        """
-        context.error = error
-        log_http_error(context.request.id, context.request, error, error_type)
-
-    def _handle_unexpected_error(
-        self, context: RequestContext, error: Exception
-    ) -> None:
-        """
-        Handle unexpected errors during request execution.
-
-        Args:
-            context: The request context.
-            error: The unexpected error.
-        """
-        context.error = HTTPError(
-            message=f"Unexpected error during request execution: {error}",
-            request=context.request,
-            original_error=error,
-        )
-        log_http_error(
-            context.request.id, context.request, context.error, "UnexpectedRequestError"
-        )
-
-    def _convert_httpx_history(
-        self, httpx_history: List[httpx.Response]
-    ) -> List[Response]:
-        """
-        Convert httpx response history to our Response objects.
-
-        Args:
-            httpx_history: List of httpx Response objects.
-
-        Returns:
-            List of our Response objects.
-        """
-        history = []
-        for resp in httpx_history:
-            # Create a Request reflecting the request for that specific redirect step
-            redirect_request = Request(
-                method=resp.request.method,
-                url=HttpUrl(str(resp.request.url)),
-                headers=dict(resp.request.headers),
-                params=dict(resp.request.url.params),
-            )
-            history.append(
-                Response(
-                    status_code=resp.status_code,
-                    headers=dict(resp.headers),
-                    content=resp.content,
-                    encoding=resp.encoding,
-                    http_version=resp.http_version,
-                    request=redirect_request,
-                    history=[],  # No nested history for historical items
-                )
-            )
-        return history
-
-    def _parse_response_model(
-        self, result: Result, response_model: Type[BaseModel], context: RequestContext
-    ) -> None:
-        """
-        Parse the response into the provided model.
-
-        Args:
-            result: The result object to update.
-            response_model: The model to parse into.
-            context: The request context.
-        """
-        # Log the start of model parsing
-        model_name = response_model.__name__
-        logger.debug(f"[{context.request.id}] Parsing response into {model_name} model")
-
-        # Get content info for logging
-        content_length = (
-            len(result.response.content)
-            if result.response and result.response.content
-            else 0
-        )
-
-        # Log content preview in debug mode
-        if logger.isEnabledFor(logging.DEBUG) and content_length > 0:
-            try:
-                # Try to decode as text for logging
-                preview_length = min(content_length, 200)
-                content = (
-                    result.response.content
-                    if result.response and result.response.content
-                    else ""
-                )
-                if isinstance(content, bytes):
-                    content = content.decode(
-                        (result.response and result.response.encoding) or "utf-8"
-                    )
-                content_preview = content[:preview_length]
-                if content_length > preview_length:
-                    content_preview += "..."
-                logger.debug(
-                    f"[{context.request.id}] Response content preview ({content_length} bytes): {content_preview}"
-                )
-            except Exception:
-                # Log binary content length
-                logger.debug(
-                    f"[{context.request.id}] Binary response content ({content_length} bytes)"
-                )
-
-        # Start validation timer
-        validation_start = time.monotonic()
-
-        try:
-            # Attempt to parse the response into the model
-            result.data = response_model.model_validate_json(
-                result.response.content if result.response else b""
-            )
-
-            # Calculate and log validation duration
-            validation_duration = (time.monotonic() - validation_start) * 1000
-            logger.debug(
-                f"[{context.request.id}] Successfully parsed response into {model_name} "
-                f"in {validation_duration:.2f}ms"
-            )
-
-        except Exception as e:
-            # Calculate and log validation error duration
-            validation_duration = (time.monotonic() - validation_start) * 1000
-            logger.debug(
-                f"[{context.request.id}] Failed to parse response into {model_name} "
-                f"after {validation_duration:.2f}ms: {type(e).__name__}: {str(e)}"
-            )
-
-            # Create detailed validation error
-            validation_error = self._create_validation_error(context, response_model, e)
-            result.error = validation_error
-
-            # Log the detailed validation error with its context
-            error_type = type(validation_error).__name__
-            model_type = response_model.__name__
-            status_code = result.response.status_code if result.response else "N/A"
-
-            logger.debug(
-                f"[{context.request.id}] Validation error details: type={error_type}, "
-                f"model={model_type}, status={status_code}"
-            )
-
-            # Log the full error through the logging module
-            log_request_error(
-                context.request.id,
-                context.request.url_str,
-                "ValidationError",
-                str(validation_error),  # Use the enhanced error message
-            )
-
-            # Check if we should raise the validation error
-            raise_for_status = context.request.config.get(
-                "raise_for_status", self.config.raise_for_status
-            )
-            if raise_for_status:
-                logger.debug(
-                    f"[{context.request.id}] Raising validation error (raise_for_status=True)"
-                )
-                raise validation_error
-            else:
-                logger.debug(
-                    f"[{context.request.id}] Storing validation error on result object (raise_for_status=False)"
-                )
-
-    def _create_validation_error(
-        self,
-        context: RequestContext,
-        response_model: Type[BaseModel],
-        original_error: Exception,
-    ) -> ValidationError:
-        """
-        Create a ValidationError for response parsing failures.
-
-        This method creates a detailed ValidationError with:
-        - A specific message about what failed in the validation
-        - Information about the response that failed validation
-        - Structured details that extract validation errors from Pydantic
-        - Preview of the response content for debugging
-
-        Args:
-            context: The request context.
-            response_model: The model that failed validation.
-            original_error: The original exception.
-
-        Returns:
-            ValidationError instance with enhanced details.
-        """
-        # Create a detailed error message that includes specifics about the validation failure
-        base_message = f"Failed to parse response into {response_model.__name__}"
-
-        # Extract validation details for the error message and details dictionary
-        validation_details: Dict[str, Any] = {}
-        content_preview = ""
-
-        # Add response content preview if available
-        if context.response and context.response.content:
-            # Get a content preview for context (safely handle binary data)
-            try:
-                # Try to decode as UTF-8 and limit to a reasonable preview length
-                preview_length = 200
-                content_str = context.response.content.decode("utf-8")
-                if len(content_str) > preview_length:
-                    content_preview = content_str[:preview_length] + "..."
-                else:
-                    content_preview = content_str
-                validation_details["content_preview"] = content_preview
-            except UnicodeDecodeError:
-                # If it's binary data we can't decode, just indicate that
-                content_preview = (
-                    f"[Binary data, {len(context.response.content)} bytes]"
-                )
-                validation_details["content_type"] = "binary"
-                validation_details["content_length"] = len(context.response.content)
-
-        # Try to extract structured validation errors from Pydantic
-        # Pydantic v2 uses ValidationError from pydantic.errors, which has errors list
-        if hasattr(original_error, "errors") and isinstance(
-            original_error.errors, list
-        ):
-            # Extract error details from Pydantic ValidationError
-            validation_details["validation_errors"] = []
-            for err in original_error.errors():  # type: ignore
-                location = ".".join(str(loc) for loc in err.get("loc", []))
-                validation_details["validation_errors"].append(
-                    {
-                        "location": location,
-                        "type": err.get("type", "unknown"),
-                        "message": err.get("msg", "unknown error"),
-                    }
-                )
-
-            # Add detailed error locations to the message
-            if validation_details["validation_errors"]:
-                error_details = "; ".join(
-                    f"{err['location']}: {err['message']}"
-                    for err in validation_details["validation_errors"]
-                )
-                base_message = f"{base_message}: {error_details}"
-        else:
-            # For non-Pydantic validation errors or older versions, use the original error message
-            error_type = type(original_error).__name__
-            error_msg = str(original_error)
-            validation_details["error_type"] = error_type
-            validation_details["error_message"] = error_msg
-
-            # Add the error type and message to the base message
-            if error_msg:
-                base_message = f"{base_message}: {error_type}: {error_msg}"
-
-        # Create the validation error with detailed info
-        return ValidationError(
-            message=base_message,
-            request=context.request,
-            response=context.response,
-            original_error=original_error,
-            details=validation_details,
-        )
-
-    async def _record_request_metrics(
-        self, result: Result, context: RequestContext
-    ) -> None:
-        """
-        Log metrics for the completed request.
-
-        This method only logs the request completion details for observability.
-        The actual metric recording is handled by the MetricsMiddleware to avoid
-        potential deadlocks with multiple lock acquisitions.
-
-        Args:
-            result: The result object.
-            context: The request context.
-        """
-        if not result.response:
-            return
-
-        status_code = result.response.status_code
-        duration_ms = 0
-
-        # Log request completion
-        redirect_info = ""
-
-        log_request_complete(
-            context.request.id,
-            context.request.method,
-            str(context.request.url),
-            status_code,
-            duration_ms,
-            redirects=redirect_info,
-        )
-
-    def _create_result(self, context: RequestContext) -> Result:
-        """
-        Create a Result object from the RequestContext.
-
-        Args:
-            context: The request context.
-
-        Returns:
-            Result object.
-        """
-        return Result(
-            request=context.request,
-            response=context.response,
-            error=context.error,
-        )
-
-    # --- Convenience HTTP Methods ---
+        url: URLTypes,
+        *,
+        content: RequestContent | None = None,
+        data: RequestData | None = None,
+        files: RequestFiles | None = None,
+        json: typing.Any = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> typing.AsyncGenerator[Response, None]:
+        raise NotImplementedError
 
     async def get(
         self,
-        url: str,
+        url: URLTypes,
         *,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Send a GET request to retrieve resources from the specified URL.
-
-        This is a convenience method that calls the underlying `request()` method with the
-        HTTP method set to "GET". GET requests are used to retrieve data from a server
-        without modifying any resources.
-
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            response_model: Optional Pydantic model to parse the response into.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method, such as:
-                - headers: Dict of HTTP headers to send
-                - params: Dict or list of tuples for query parameters
-                - cookies: Dict of cookies to send
-                - auth: Authentication tuple or object
-
-        Returns:
-            Result object containing:
-                - response: The HTTP response
-                - data: The parsed response data (if response_model was provided)
-                - error: Any error that occurred
-                - metrics: Performance metrics for the request
-        """
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
         return await self.request(
-            "GET", url, response_model=response_model, timeout=timeout, **kwargs
+            "GET",
+            url,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
+            timeout=timeout,
+            extensions=extensions,
         )
 
-    async def _serialize_model_data(
+    async def options(
         self,
-        method: str,
-        url: str,
-        json: Optional[Union[Dict[str, Any], BaseModel]] = None,
-        data: Optional[Any] = None,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Helper method for HTTP methods that can send JSON/data payloads.
-
-        Args:
-            method: HTTP method to use.
-            url: The URL to request.
-            json: Optional JSON data to send.
-            data: Optional form data to send.
-            response_model: Optional model to parse the response into.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
-
-        Returns:
-            Result object.
-        """
-        # Handle Pydantic model serialization
-        if isinstance(json, BaseModel):
-            json = json.model_dump(exclude_unset=True)
-
+        url: URLTypes,
+        *,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
         return await self.request(
-            method,
+            "OPTIONS",
             url,
-            json=json,
-            data=data,
-            response_model=response_model,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
             timeout=timeout,
-            **kwargs,
-        )
-
-    async def post(
-        self,
-        url: str,
-        *,
-        json: Optional[Union[Dict[str, Any], BaseModel]] = None,
-        data: Optional[Any] = None,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Send a POST request to create a new resource or submit data.
-
-        This method is used to create new resources, submit form data, or perform other
-        operations that change the server state. It automatically handles serialization
-        of Pydantic models to JSON when passed as the `json` parameter.
-
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            json: Optional JSON data to send in the request body. Can be a dict or a Pydantic model.
-            data: Optional form data to send in the request body.
-            response_model: Optional Pydantic model to parse the response into.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
-
-        Returns:
-            Result object containing the response, parsed data, error, and metrics.
-        """
-        return await self._serialize_model_data(
-            "POST",
-            url,
-            json=json,
-            data=data,
-            response_model=response_model,
-            timeout=timeout,
-            **kwargs,
-        )
-
-    async def put(
-        self,
-        url: str,
-        *,
-        json: Optional[Union[Dict[str, Any], BaseModel]] = None,
-        data: Optional[Any] = None,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Send a PUT request to replace or update an existing resource.
-
-        PUT is used to completely replace an existing resource with the provided data.
-        Unlike PATCH which performs partial updates, PUT typically requires sending
-        the complete representation of the resource.
-
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            json: Optional JSON data to send in the request body. Can be a dict or a Pydantic model.
-            data: Optional form data to send in the request body.
-            response_model: Optional Pydantic model to parse the response into.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
-
-        Returns:
-            Result object containing the response, parsed data, error, and metrics.
-        """
-        return await self._serialize_model_data(
-            "PUT",
-            url,
-            json=json,
-            data=data,
-            response_model=response_model,
-            timeout=timeout,
-            **kwargs,
-        )
-
-    async def patch(
-        self,
-        url: str,
-        *,
-        json: Optional[Union[Dict[str, Any], BaseModel]] = None,
-        data: Optional[Any] = None,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Send a PATCH request to partially update an existing resource.
-
-        PATCH is used for partial updates to a resource, allowing you to update only
-        specific fields without sending the complete resource representation. This is
-        more efficient than PUT when you only need to update a few fields.
-
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            json: Optional JSON data to send in the request body. Can be a dict or a Pydantic model.
-            data: Optional form data to send in the request body.
-            response_model: Optional Pydantic model to parse the response into.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
-
-        Returns:
-            Result object containing the response, parsed data, error, and metrics.
-        """
-        return await self._serialize_model_data(
-            "PATCH",
-            url,
-            json=json,
-            data=data,
-            response_model=response_model,
-            timeout=timeout,
-            **kwargs,
-        )
-
-    async def delete(
-        self,
-        url: str,
-        *,
-        response_model: Optional[Type[ResponseModelT]] = None,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[ResponseModelT]:
-        """
-        Send a DELETE request to remove a resource.
-
-        DELETE is used to request the removal of a resource from the server. The
-        operation is idempotent, meaning that making the same DELETE request multiple
-        times will have the same effect as making it once.
-
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            response_model: Optional Pydantic model to parse the response into.
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
-
-        Returns:
-            Result object containing the response, parsed data, error, and metrics.
-        """
-        return await self.request(
-            "DELETE", url, response_model=response_model, timeout=timeout, **kwargs
+            extensions=extensions,
         )
 
     async def head(
         self,
-        url: str,
+        url: URLTypes,
         *,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[None]:
-        """
-        Send a HEAD request to retrieve headers without response body.
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
+        return await self.request(
+            "HEAD",
+            url,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
+            timeout=timeout,
+            extensions=extensions,
+        )
 
-        HEAD requests are identical to GET requests except that the server MUST NOT
-        return a message-body in the response. This is useful for retrieving meta-information
-        about a resource without transferring the resource itself, such as checking
-        if a resource exists or has been modified.
-
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
-
-        Returns:
-            Result object containing the response headers without body content.
-        """
-        return await self.request("HEAD", url, timeout=timeout, **kwargs)
-
-    async def options(
+    async def post(
         self,
-        url: str,
+        url: URLTypes,
         *,
-        timeout: Optional[Union[float, TimeoutConfig, httpx.Timeout]] = None,
-        **kwargs: Any,
-    ) -> Result[None]:
-        """
-        Send an OPTIONS request to get information about available communication options.
+        content: RequestContent | None = None,
+        data: RequestData | None = None,
+        files: RequestFiles | None = None,
+        json: typing.Any = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
+        return await self.request(
+            "POST",
+            url,
+            content=content,
+            data=data,
+            files=files,
+            json=json,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
+            timeout=timeout,
+            extensions=extensions,
+        )
 
-        The OPTIONS method is used to describe the communication options for the target
-        resource. Clients can use it to determine the capabilities of a server, such as
-        which HTTP methods are supported for a particular URL or to check for CORS
-        preflight requirements.
+    async def put(
+        self,
+        url: URLTypes,
+        *,
+        content: RequestContent | None = None,
+        data: RequestData | None = None,
+        files: RequestFiles | None = None,
+        json: typing.Any = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
+        return await self.request(
+            "PUT",
+            url,
+            content=content,
+            data=data,
+            files=files,
+            json=json,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
+            timeout=timeout,
+            extensions=extensions,
+        )
 
-        Args:
-            url: The URL to request (absolute or relative to base_url).
-            timeout: Optional per-request timeout override (as float seconds or TimeoutConfig).
-            **kwargs: Additional arguments to pass to the request method.
+    async def patch(
+        self,
+        url: URLTypes,
+        *,
+        content: RequestContent | None = None,
+        data: RequestData | None = None,
+        files: RequestFiles | None = None,
+        json: typing.Any = None,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
+        return await self.request(
+            "PATCH",
+            url,
+            content=content,
+            data=data,
+            files=files,
+            json=json,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
+            timeout=timeout,
+            extensions=extensions,
+        )
 
-        Returns:
-            Result object containing the response with information about available methods.
-        """
-        return await self.request("OPTIONS", url, timeout=timeout, **kwargs)
+    async def delete(
+        self,
+        url: URLTypes,
+        *,
+        params: QueryParamTypes | None = None,
+        headers: HeaderTypes | None = None,
+        cookies: CookieTypes | None = None,
+        auth: AuthTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        follow_redirects: bool | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        timeout: TimeoutTypes | httpx._client.UseClientDefault = USE_CLIENT_DEFAULT,
+        extensions: RequestExtensions | None = None,
+    ) -> Response:
+        return await self.request(
+            "DELETE",
+            url,
+            params=params,
+            headers=headers,
+            cookies=cookies,
+            auth=auth,
+            follow_redirects=follow_redirects,
+            timeout=timeout,
+            extensions=extensions,
+        )
 
-    # --- Client Management ---
+    async def aclose(self) -> None:
+        await self._client.aclose()
 
-    def get_middleware(
-        self, middleware_type: Type[MiddlewareT]
-    ) -> Optional[MiddlewareT]:
-        """
-        Retrieve an active middleware instance by its type.
-
-        Args:
-            middleware_type: The type of middleware to retrieve.
-
-        Returns:
-            Middleware instance or None if not found.
-        """
-        for mw in self._middleware_chain.middleware:
-            if isinstance(mw, middleware_type):
-                return mw
-        return None
-
-    async def close(self) -> None:
-        """
-        Close the underlying HTTP client transport and release resources.
-
-        This method ensures proper cleanup of all resources used by the client:
-        - Closes the underlying httpx client
-        - Shuts down the middleware chain
-        - Marks the client as closed to prevent further use
-
-        It's safe to call this method multiple times, as subsequent calls will be no-ops.
-        This method is automatically called when using the client as an async context manager.
-        """
-        if not self._is_closed:
-            try:
-                # Close httpx client first
-                logger.debug("Closing httpx client")
-                await self._http_client.aclose()
-
-                # Shut down the middleware chain
-                logger.debug("Shutting down middleware chain")
-                await self._middleware_chain.shutdown()
-
-                logger.debug("HTTP client successfully closed")
-            except Exception as e:
-                # Log but don't re-raise to ensure all resources get cleanup attempts
-                logger.error(f"Error during client close: {e}")
-            finally:
-                # Always mark as closed, even if there was an error
-                self._is_closed = True
-
-    async def __aenter__(self) -> "Client":
-        """Support for async context manager."""
-        # Initialize the middleware chain when entering the context
-        await self._middleware_chain.initialize({"client_config": self.config})
+    async def __aenter__(self) -> "ReClient":
+        await self._client.__aenter__()
         return self
 
     async def __aexit__(
         self,
-        exc_type: Optional[Type[BaseException]],
-        exc_val: Optional[BaseException],
-        exc_tb: Optional[TracebackType],
+        exc_type: type[BaseException] | None = None,
+        exc_value: BaseException | None = None,
+        traceback: typing.Any | None = None,
     ) -> None:
-        """Cleanup when exiting async context manager."""
-        await self.close()
-
-
-class _MiddlewareFactory:
-    """
-    Factory class for creating and configuring middleware components.
-
-    This class encapsulates the logic for creating middleware instances based on
-    client configuration. It provides a cleaner approach to middleware chain
-    construction by following the factory pattern.
-    """
-
-    def __init__(self, client: "Client"):
-        """
-        Initialize the middleware factory.
-
-        Args:
-            client: The Client instance owning this factory.
-        """
-        self.client = client
-        self.config = client.config
-        self.client_id = client._client_id
-
-    def create_middleware_chain(self) -> List[Middleware]:
-        """
-        Create and configure the complete middleware chain based on client configuration.
-
-        Returns:
-            A list of configured middleware components in the correct execution order.
-        """
-        # Middleware components in their execution order
-        middleware_chain: List[Middleware] = []
-
-        # 2. Add optional middleware based on configuration
-        self._add_if_enabled(middleware_chain, self._create_cache_middleware)
-        self._add_if_enabled(middleware_chain, self._create_rate_limit_middleware)
-        self._add_if_enabled(middleware_chain, self._create_retry_middleware)
-
-        return middleware_chain
-
-    def _add_if_enabled(
-        self,
-        middleware_chain: List[Middleware],
-        middleware_creator: Callable[[], Optional[Middleware]],
-    ) -> None:
-        """
-        Add middleware to chain if its creator returns a non-None value.
-
-        Args:
-            middleware_chain: Chain to append to
-            middleware_creator: Function that creates middleware if enabled
-        """
-        middleware = middleware_creator()
-        if middleware:
-            middleware_chain.append(middleware)
-
-    def _create_cache_middleware(self) -> Optional[CacheMiddleware]:
-        """
-        Create cache middleware if enabled in configuration.
-
-        Returns:
-            CacheMiddleware instance or None if disabled.
-        """
-        if not self.config.cache:
-            return None
-
-        logger.info(
-            f"Cache middleware enabled with {self.config.cache.backend.__class__} backend"
-        )
-
-        return CacheMiddleware(config=self.config.cache)
-
-    def _create_rate_limit_middleware(self) -> Optional[RateLimitMiddleware]:
-        """
-        Create rate limit middleware if enabled in configuration.
-
-        Returns:
-            RateLimitMiddleware instance or None if disabled.
-        """
-        if not self.config.rate_limit:
-            return None
-
-        logger.info("Rate limit middleware enabled")
-        return RateLimitMiddleware(
-            config=self.config.rate_limit,
-        )
-
-    def _create_retry_middleware(self) -> Optional[RetryMiddleware]:
-        """
-        Create retry middleware if enabled in configuration.
-
-        Returns:
-            RetryMiddleware instance or None if disabled.
-        """
-        if not self.config.retry:
-            return None
-
-        logger.info(
-            f"Retry middleware enabled: max {self.config.retry.max_retries} retries"
-        )
-        return RetryMiddleware(
-            retry=self.config.retry,
-        )
-
-
-RequestContext.model_rebuild()
+        await self._client.__aexit__(exc_type, exc_value, traceback)

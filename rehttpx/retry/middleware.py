@@ -24,6 +24,7 @@ import asyncio
 import logging
 from typing import Awaitable, Callable
 
+from .. import HTTPError
 from ..middleware.interface import CallableMiddleware
 from ..middleware.context import RequestContext
 from ..errors import RetryLimitExceeded
@@ -71,8 +72,18 @@ class RetryMiddleware(CallableMiddleware):
             context.error = None
             context.response = None
             request_id = context.request.id
+            caught_status_exception = False
             try:
                 result_context = await call_next(context)
+
+                if result_context.response:
+                    try:
+                        result_context.response.raise_for_status()
+                    except HTTPError as exc:
+                        context.error = exc
+                        caught_status_exception = True
+                        raise exc
+
                 # If we succeeded after at least one retry, count as retry_success
                 if attempt_number > 0:
                     retry_success_counter.add(1)
@@ -93,11 +104,13 @@ class RetryMiddleware(CallableMiddleware):
                     if getattr(should_retry, "max_attempts_reached", False):
                         # If all retries failed, count as retry_failure
                         retry_failure_counter.add(1)
-                        message = f"Max retries exceeded for request: {context.request.method} {context.request.url_str}"
+                        message = f"Max retries exceeded for request: {context.request.method} {context.request.url}"
                         raise RetryLimitExceeded(
                             message=message, request=context.request, original_error=e
                         )
                     else:
+                        if caught_status_exception:
+                            return context
                         raise e
                 retry_delay = self._retry.get_delay(attempt_number, e, context.response)
                 # Record wait time before next retry
@@ -108,7 +121,7 @@ class RetryMiddleware(CallableMiddleware):
                     "retry_scheduled",
                     {
                         "attempt_number": attempt_number,
-                        "url": context.request.url_str,
+                        "url": str(context.request.url),
                         "backoff_seconds": retry_delay,
                         "status_on_failure": getattr(context.error, "status_code", None)
                         if context.error
