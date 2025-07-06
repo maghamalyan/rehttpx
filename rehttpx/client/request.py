@@ -20,6 +20,8 @@ from httpx._types import (
 from rehttpx import RetryConfig, CacheConfig, RateLimitConfig
 from rehttpx.serialization.serialization import serialize
 
+URL_PARAMS = typing.Mapping[str, str | int | float]
+
 
 class Request(httpx.Request):
     """
@@ -37,6 +39,7 @@ class Request(httpx.Request):
         retry: RetryConfig | None = None,
         cache: CacheConfig | None = None,
         rate_limit: RateLimitConfig | None = None,
+        url_params: URL_PARAMS | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
         cookies: CookieTypes | None = None,
@@ -53,6 +56,12 @@ class Request(httpx.Request):
 
         if model is not None:
             json = serialize(model)
+
+        if isinstance(url, str):
+            url = URL(url)
+
+        if url_params is not None:
+            url = url.copy_with(path=url.path.format(**url_params))
 
         super().__init__(
             method,

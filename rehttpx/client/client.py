@@ -38,7 +38,7 @@ from httpx._types import (
     URLTypes,
 )
 
-from .request import Request
+from .request import Request, URL_PARAMS
 from .response import Response
 from .. import (
     RetryConfig,
@@ -406,6 +406,7 @@ class ReClient:
         method: str,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         content: RequestContent | None = None,
         data: RequestData | None = None,
         files: RequestFiles | None = None,
@@ -459,6 +460,7 @@ class ReClient:
             retry=retry,
             cache=cache,
             rate_limit=rate_limit,
+            url_params=url_params,
             content=content,
             data=data,
             files=files,
@@ -532,6 +534,7 @@ class ReClient:
         method: str,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         content: RequestContent | None = None,
         data: RequestData | None = None,
         files: RequestFiles | None = None,
@@ -548,6 +551,7 @@ class ReClient:
         request = self.build_request(
             method=method,
             url=url,
+            url_params=url_params,
             content=content,
             data=data,
             files=files,
@@ -585,6 +589,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
         cookies: CookieTypes | None = None,
@@ -596,6 +601,7 @@ class ReClient:
         return await self.request(
             "GET",
             url,
+            url_params=url_params,
             params=params,
             headers=headers,
             cookies=cookies,
@@ -609,6 +615,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
         cookies: CookieTypes | None = None,
@@ -620,6 +627,7 @@ class ReClient:
         return await self.request(
             "OPTIONS",
             url,
+            url_params=url_params,
             params=params,
             headers=headers,
             cookies=cookies,
@@ -633,6 +641,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
         cookies: CookieTypes | None = None,
@@ -644,6 +653,7 @@ class ReClient:
         return await self.request(
             "HEAD",
             url,
+            url_params=url_params,
             params=params,
             headers=headers,
             cookies=cookies,
@@ -657,6 +667,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         content: RequestContent | None = None,
         data: RequestData | None = None,
         files: RequestFiles | None = None,
@@ -673,6 +684,7 @@ class ReClient:
         return await self.request(
             "POST",
             url,
+            url_params=url_params,
             content=content,
             data=data,
             files=files,
@@ -691,6 +703,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         content: RequestContent | None = None,
         data: RequestData | None = None,
         files: RequestFiles | None = None,
@@ -707,6 +720,7 @@ class ReClient:
         return await self.request(
             "PUT",
             url,
+            url_params=url_params,
             content=content,
             data=data,
             files=files,
@@ -725,6 +739,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         content: RequestContent | None = None,
         data: RequestData | None = None,
         files: RequestFiles | None = None,
@@ -741,6 +756,7 @@ class ReClient:
         return await self.request(
             "PATCH",
             url,
+            url_params=url_params,
             content=content,
             data=data,
             files=files,
@@ -759,6 +775,7 @@ class ReClient:
         self,
         url: URLTypes,
         *,
+        url_params: URL_PARAMS | None = None,
         params: QueryParamTypes | None = None,
         headers: HeaderTypes | None = None,
         cookies: CookieTypes | None = None,
@@ -770,6 +787,7 @@ class ReClient:
         return await self.request(
             "DELETE",
             url,
+            url_params=url_params,
             params=params,
             headers=headers,
             cookies=cookies,
