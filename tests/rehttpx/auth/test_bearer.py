@@ -1,24 +1,24 @@
-from pydantic import SecretStr
 import httpx
 from rehttpx.auth.bearer import BearerAuth
+from rehttpx.util.secret import Secret
 
 
 def test_bearer_auth_init():
     """Test BearerAuth initialization with token."""
     # Test with a string token
-    token = SecretStr("test-token")
+    token = Secret("test-token")
     auth = BearerAuth(token)
 
     # Verify the token is stored correctly
     assert auth.token == token
 
     # Verify the token is stored as SecretStr for security
-    assert isinstance(auth.token, SecretStr)
+    assert isinstance(auth.token, Secret)
 
 
 def test_bearer_auth_flow():
     """Test that BearerAuth.auth_flow adds the correct header to the request."""
-    token = SecretStr("test-token")
+    token = Secret("test-token")
     auth = BearerAuth(token)
 
     # Create a request
@@ -34,7 +34,7 @@ def test_bearer_auth_flow():
 
 def test_bearer_auth_with_client():
     """Test BearerAuth integration with a real HTTPX client."""
-    token = SecretStr("test-token")
+    token = Secret("test-token")
     auth = BearerAuth(token)
 
     # Create a request to be modified by auth

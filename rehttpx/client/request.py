@@ -18,6 +18,7 @@ from httpx._types import (
 )
 
 from rehttpx import RetryConfig, CacheConfig, RateLimitConfig
+from rehttpx.serialization.serialization import serialize
 
 
 class Request(httpx.Request):
@@ -43,9 +44,16 @@ class Request(httpx.Request):
         data: RequestData | None = None,
         files: RequestFiles | None = None,
         json: typing.Any | None = None,
+        model: typing.Any | None = None,
         stream: SyncByteStream | AsyncByteStream | None = None,
         extensions: RequestExtensions | None = None,
     ) -> None:
+        if model is not None and json is not None:
+            raise TypeError("Cannot specify both `json` and `model`.")
+
+        if model is not None:
+            json = serialize(model)
+
         super().__init__(
             method,
             url,

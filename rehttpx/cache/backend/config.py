@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from typing import Optional, Any
 
-from pydantic import SecretStr
+from rehttpx.util.secret import Secret
 
 
 @dataclass
@@ -51,7 +51,7 @@ class RedisConnectionConfig:
     host: str = field(default="localhost")
     port: int = field(default=6379)
     db: int = field(default=0)
-    password: Optional[SecretStr] = field(default=None)
+    password: Optional[Secret[str]] = field(default=None)
     socket_connect_timeout: float = field(default=2.0)
     socket_keepalive: bool = field(default=True)
     max_connections: int = field(default=10)

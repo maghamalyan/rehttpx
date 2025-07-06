@@ -16,15 +16,10 @@ It aims to simplify building resilient HTTP clients for high-volume API integrat
 from .client import ReClient
 
 # Models
-from .models import RequestMetrics
 from .client.response import Response
 from .client.request import Request
 
 # Configuration
-from .config import (
-    ClientConfig,
-    TimeoutConfig,
-)
 from .cache.config import CacheConfig
 from .cache.backend.config import (
     RedisCacheBackendConfig,
@@ -96,11 +91,7 @@ __all__ = [
     "Response",
     "Request",
     "__version__",
-    # Models
-    "RequestMetrics",
     # Config
-    "ClientConfig",
-    "TimeoutConfig",
     "RetryConfig",
     "RateLimitConfig",
     "CacheConfig",

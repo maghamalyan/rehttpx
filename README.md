@@ -44,7 +44,6 @@ pip install rehttpx[docs]
 ```python
 import asyncio
 from rehttpx import AsyncHTTPClient, ClientConfig
-from pydantic import BaseModel
 
 
 class Todo(BaseModel):
@@ -84,8 +83,6 @@ asyncio.run(fetch_todo(1))
 
 ```python
 from rehttpx import AsyncHTTPClient, ClientConfig, CacheConfig
-from rehttpx.config import RetryConfig, CircuitBreakerConfig
-from pydantic import BaseModel, HttpUrl, SecretStr
 from rehttpx.auth import BearerAuth
 
 
@@ -154,11 +151,7 @@ Configure the client with various options using Pydantic models:
 
 ```python
 from rehttpx import ClientConfig, CacheConfig
-from rehttpx.config import (
-    RetryConfig, RateLimitConfig, CircuitBreakerConfig, TimeoutConfig, TLSConfig
-)
 from rehttpx.auth import BasicAuth, BearerAuth
-from pydantic import HttpUrl, SecretStr
 
 config = ClientConfig(
     base_url=HttpUrl("https://api.example.com"),
@@ -289,7 +282,6 @@ ReHTTPX uses a middleware pipeline for request/response processing:
 ```python
 from rehttpx import AsyncHTTPClient, ClientConfig
 from rehttpx.middleware import Middleware
-from rehttpx.models import RequestContext
 import time
 
 class TimingMiddleware(Middleware):
@@ -423,7 +415,6 @@ Access and manipulate the request context to pass data between middleware:
 ```python
 from rehttpx import AsyncHTTPClient, ClientConfig
 from rehttpx.middleware import Middleware
-from rehttpx.models import RequestContext
 import uuid
 
 class TracingMiddleware(Middleware):

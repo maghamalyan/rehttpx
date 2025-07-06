@@ -9,7 +9,8 @@ The implementation follows RFC 6750 for bearer token usage in HTTP requests.
 """
 
 import httpx
-from pydantic import SecretStr
+
+from rehttpx.util.secret import Secret
 
 
 class BearerAuth(httpx.Auth):
@@ -24,7 +25,6 @@ class BearerAuth(httpx.Auth):
 
     Examples:
         >>> from rehttpx import Client, ClientConfig, BearerAuth
-        >>> from pydantic import SecretStr
         >>>
         >>> config = ClientConfig(
         ...     base_url="https://api.example.com",
@@ -39,7 +39,7 @@ class BearerAuth(httpx.Auth):
         still exposed when sent in HTTP headers, so HTTPS should always be used.
     """
 
-    def __init__(self, token: SecretStr):
+    def __init__(self, token: Secret[str]) -> None:
         self.token = token
 
     def auth_flow(self, request):

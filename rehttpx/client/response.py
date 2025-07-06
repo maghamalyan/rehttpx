@@ -6,6 +6,7 @@ import typing
 import httpx
 
 from ..errors.handler import handle_response
+from ..serialization.serialization import deserialize, ModelType
 
 if typing.TYPE_CHECKING:
     from .request import Request
@@ -147,6 +148,9 @@ class Response:
 
     def json(self, **kwargs: typing.Any) -> typing.Any:
         return self._response.json(**kwargs)
+
+    def to_model(self, model: typing.Type[ModelType]) -> ModelType:
+        return deserialize(self.json(), model)
 
     def read(self) -> bytes:
         return self._response.read()

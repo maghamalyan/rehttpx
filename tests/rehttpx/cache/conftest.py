@@ -8,11 +8,9 @@ from unittest.mock import AsyncMock
 from rehttpx.cache.backend import CacheBackend
 from rehttpx.cache.middleware import CacheMiddleware
 from rehttpx.cache.strategy import DefaultCacheStrategy
-from rehttpx.config import ClientConfig
 from rehttpx import CacheConfig
 from rehttpx.client import Request, Response
 from rehttpx.middleware.context import RequestContext
-from pydantic import HttpUrl
 
 
 @pytest.fixture
@@ -61,13 +59,7 @@ def mock_response():
 
 
 @pytest.fixture
-def default_client_config():
-    """Default client configuration."""
-    return ClientConfig(base_url=HttpUrl("http://test.com/"))
-
-
-@pytest.fixture
-def mock_context(default_client_config):
+def mock_context():
     """Mock request context."""
     return RequestContext(
         request=Request(method="GET", url="http://test.com/"),

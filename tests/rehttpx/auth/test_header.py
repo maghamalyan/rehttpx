@@ -1,12 +1,12 @@
-from pydantic import SecretStr
 import httpx
 from rehttpx.auth.header import APIKeyHeaderAuth
+from rehttpx.util.secret import Secret
 
 
 def test_api_key_header_auth_init():
     """Test APIKeyHeaderAuth initialization with api_key and header_name."""
     # Test with a string API key and common header name
-    api_key = SecretStr("test-api-key")
+    api_key = Secret("test-api-key")
     header_name = "X-API-Key"
     auth = APIKeyHeaderAuth(api_key, header_name)
 
@@ -15,12 +15,12 @@ def test_api_key_header_auth_init():
     assert auth.header_name == header_name
 
     # Verify the API key is stored as SecretStr for security
-    assert isinstance(auth.api_key, SecretStr)
+    assert isinstance(auth.api_key, Secret)
 
 
 def test_api_key_header_auth_flow():
     """Test that APIKeyHeaderAuth.auth_flow adds the correct header to the request."""
-    api_key = SecretStr("test-api-key")
+    api_key = Secret("test-api-key")
     header_name = "X-API-Key"
     auth = APIKeyHeaderAuth(api_key, header_name)
 
@@ -37,7 +37,7 @@ def test_api_key_header_auth_flow():
 
 def test_api_key_header_auth_custom_header():
     """Test APIKeyHeaderAuth with a custom header name."""
-    api_key = SecretStr("test-api-key")
+    api_key = Secret("test-api-key")
     header_name = "X-Custom-Auth-Header"
     auth = APIKeyHeaderAuth(api_key, header_name)
 
@@ -54,7 +54,7 @@ def test_api_key_header_auth_custom_header():
 
 def test_api_key_header_auth_with_client():
     """Test APIKeyHeaderAuth integration with a real HTTPX client."""
-    api_key = SecretStr("test-api-key")
+    api_key = Secret("test-api-key")
     header_name = "X-API-Key"
     auth = APIKeyHeaderAuth(api_key, header_name)
 

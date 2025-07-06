@@ -11,7 +11,8 @@ X-Auth-Token, etc.).
 """
 
 import httpx
-from pydantic import SecretStr
+
+from rehttpx.util.secret import Secret
 
 
 class APIKeyHeaderAuth(httpx.Auth):
@@ -55,7 +56,7 @@ class APIKeyHeaderAuth(httpx.Auth):
         still exposed when sent in HTTP headers, so HTTPS should always be used.
     """
 
-    def __init__(self, api_key: SecretStr, header_name: str):
+    def __init__(self, api_key: Secret[str], header_name: str):
         self.api_key = api_key
         self.header_name = header_name
 
