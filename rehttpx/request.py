@@ -85,6 +85,7 @@ from __future__ import annotations
 
 import typing
 import uuid
+from urllib.parse import quote
 
 import httpx
 from httpx import URL
@@ -245,7 +246,8 @@ class Request(httpx.Request):
             url = URL(url)
 
         if url_params is not None:
-            url = url.copy_with(path=url.path.format(**url_params))
+            quoted_params = {k: quote(str(v)) for k, v in url_params.items()}
+            url = url.copy_with(path=url.path.format(**quoted_params))
 
         super().__init__(
             method,
