@@ -1,5 +1,11 @@
 """
-Cache implementations for rehttpx.
+Top-level namespace for Rehttpx caching.
+
+Import conveniences are re-exported here so users can do::
+
+    >>> from rehttpx.cache import CacheConfig, MemoryCacheBackendConfig
+    >>> cfg = CacheConfig(backend=MemoryCacheBackendConfig())
+    >>> client = ReClient(cache=cfg)
 
 This module provides caching components that store HTTP responses for reuse,
 reducing network traffic and improving performance. The module includes:

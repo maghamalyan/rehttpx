@@ -1,3 +1,18 @@
+"""Token bucket rate limiting algorithm implementation.
+
+This module provides the :class:`TokenBucketLimiter` class, which implements
+the token bucket algorithm for smooth rate limiting with burst capacity.
+
+The token bucket algorithm works by:
+1. Maintaining a bucket of tokens that refills at a steady rate
+2. Each request consumes one or more tokens from the bucket
+3. If insufficient tokens are available, requests either wait or fail
+4. The bucket has a maximum capacity to allow controlled bursts
+
+This implementation is fully async-safe and designed for high-concurrency
+scenarios with proper synchronization and minimal lock contention.
+"""
+
 import asyncio
 import time
 
@@ -10,16 +25,55 @@ from rehttpx.logging import get_logger
 
 
 class TokenBucketLimiter(RateLimiter):
-    """Token bucket algorithm implementation for rate limiting.
+    """Token bucket algorithm implementation for smooth rate limiting.
 
-    This implementation is asyncio-safe, using a lock to synchronize
-    access to the bucket state during refills and token consumption.
+    This class implements the token bucket algorithm, which provides smooth
+    rate limiting with configurable burst capacity. The algorithm maintains
+    a bucket of tokens that refills at a steady rate, allowing requests to
+    consume tokens and proceed, or wait/fail when tokens are insufficient.
+
+    Algorithm Details:
+    * Tokens are added to the bucket at a constant rate (calls_per_second)
+    * The bucket has a maximum capacity (max_burst) to limit burst size
+    * Requests consume tokens; if unavailable, they wait or raise an error
+    * Token refill is calculated based on elapsed time since last refill
+
+    Concurrency Safety:
+    * Uses async locks to synchronize access to bucket state
+    * Minimizes lock contention by calculating wait times outside locks
+    * Thread-safe for use in high-concurrency async environments
 
     Features:
-    - Precise token replenishment based on elapsed time
-    - Non-blocking consumption with wait time calculation
-    - Thread-safe and asyncio-safe with proper synchronization
-    - Prevents resource contention by waiting outside critical sections
+    * Precise token replenishment based on elapsed time
+    * Configurable behavior on rate limit exceeded (wait or fail)
+    * Comprehensive logging and error handling
+    * Scope-based rate limiting (per-client or per-host)
+    * Automatic state management and cleanup
+
+    Usage:
+        Basic token bucket setup::
+
+            >>> from rehttpx.rate_limit.limiter import TokenBucketLimiter
+            >>> from rehttpx.rate_limit.limiter.config import TokenBucketConfig
+            >>>
+            >>> config = TokenBucketConfig(
+            ...     calls_per_second=10.0,  # 10 tokens per second
+            ...     max_burst=20            # Bucket capacity of 20 tokens
+            ... )
+            >>> limiter = TokenBucketLimiter(config)
+
+        Consuming tokens::
+
+            >>> # Consume 1 token, wait if necessary
+            >>> wait_time = await limiter.consume(scope, tokens=1)
+            >>> if wait_time > 0:
+            ...     await asyncio.sleep(wait_time)
+            >>>
+            >>> # Consume tokens, fail fast on limit
+            >>> try:
+            ...     await limiter.consume(scope, tokens=1, raise_on_limit=True)
+            ... except TokenBucketError:
+            ...     print("Rate limit exceeded")
     """
 
     state: ScopedState[TokenBucketState]

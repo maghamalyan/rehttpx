@@ -1,3 +1,22 @@
+"""Rehttpx enhanced HTTP client.
+
+The :class:`ReClient` is the main entry point for making HTTP requests with
+built-in retry, caching, rate limiting, and middleware support. It wraps
+:class:`httpx.AsyncClient` while adding powerful features for production use.
+
+Quick start::
+
+    >>> import asyncio
+    >>> from rehttpx import ReClient
+    >>>
+    >>> async def main():
+    ...     async with ReClient() as client:
+    ...         response = await client.get("https://httpbin.org/json")
+    ...         print(response.json())
+    >>>
+    >>> asyncio.run(main())
+"""
+
 from __future__ import annotations
 
 import ssl
@@ -100,6 +119,78 @@ class ClientParams(TypedDict):
 
 
 class ReClient:
+    """Enhanced async HTTP client with retry, caching, and rate limiting.
+
+    ReClient extends :class:`httpx.AsyncClient` with production-ready features:
+
+    * **Automatic retries** with exponential backoff
+    * **Response caching** with pluggable backends (memory, Redis)
+    * **Rate limiting** to respect API quotas
+    * **Middleware pipeline** for custom request/response processing
+    * **Child client creation** for scoped configurations
+
+    All :class:`httpx.AsyncClient` parameters are supported, plus additional
+    Rehttpx-specific configuration options.
+
+    Parameters
+    ----------
+    retry : RetryConfig, optional
+        Retry configuration. Pass ``None`` to disable retries.
+    cache : CacheConfig, optional
+        Cache configuration. Pass ``None`` to disable caching.
+    rate_limit : RateLimitConfig, optional
+        Rate limiting configuration. Pass ``None`` to disable rate limiting.
+    middleware : Sequence[Middleware], optional
+        Additional middleware to include in the processing pipeline.
+    client : httpx.AsyncClient, optional
+        Pre-configured httpx client. Cannot be used with other parameters.
+    parent : ReClient, optional
+        Parent client for configuration inheritance (used internally).
+    **kwargs
+        All other parameters are passed to :class:`httpx.AsyncClient`.
+
+    Examples
+    --------
+    Basic usage::
+
+        >>> async with ReClient() as client:
+        ...     response = await client.get("https://api.example.com/data")
+
+    With caching and retries::
+
+        >>> from rehttpx import ReClient, RetryConfig, CacheConfig
+        >>> config = RetryConfig(max_attempts=3, backoff_factor=2.0)
+        >>> cache = CacheConfig()  # Uses in-memory cache by default
+        >>> async with ReClient(retry=config, cache=cache) as client:
+        ...     response = await client.get("https://api.example.com/data")
+
+    Child clients with scoped configuration::
+
+        >>> base_client = ReClient(base_url="https://api.example.com")
+        >>> api_v1 = base_client.with_(base_url="/v1", headers={"API-Version": "1"})
+        >>> api_v2 = base_client.with_(base_url="/v2", headers={"API-Version": "2"})
+
+    Custom middleware::
+
+        >>> from rehttpx.middleware import Middleware
+        >>>
+        >>> class LoggingMiddleware(Middleware):
+        ...     async def __call__(self, context, call_next):
+        ...         print(f"Requesting {context.request.url}")
+        ...         return await call_next(context)
+        >>>
+        >>> client = ReClient(middleware=[LoggingMiddleware()])
+
+    Notes
+    -----
+    ReClient is fully async and should be used with ``async with`` for proper
+    resource management. All HTTP methods (``get``, ``post``, etc.) are async.
+
+    The client supports all httpx features including streaming, authentication,
+    proxies, and custom transports, while adding the enhanced functionality
+    described above.
+    """
+
     def __init__(
         self,
         *,

@@ -1,22 +1,60 @@
 """
-Middleware components for request/response processing.
+Rehttpx middleware system for request/response processing.
 
-This module provides the middleware architecture for the rehttpx client,
-allowing customization of request/response processing. Middleware components
-can intercept requests before they are sent, modify responses after they
-are received, and handle exceptions during processing.
+This package provides a flexible middleware architecture that allows you to
+intercept, modify, and enhance HTTP requests and responses. Middleware components
+execute in a configurable chain, enabling powerful request processing patterns.
 
-The middleware system includes components for:
-- Response caching
-- Circuit breaking for fault tolerance
-- Request rate limiting
-- Metrics collection
-- Automatic retries with backoff
+Key Features
+------------
+* **Flexible interfaces** - Both callable and class-based middleware
+* **Lifecycle management** - Initialize and cleanup resources
+* **Request context** - Shared state across middleware components
+* **Chain composition** - Configurable execution order
+* **Built-in middleware** - Caching, retries, rate limiting, circuit breaking
 
-Middleware components are executed in a chain, with each component having
-the opportunity to process requests and responses. The chain order is
-defined by DEFAULT_MIDDLEWARE_CHAIN, which specifies the standard order
-for the built-in middleware components.
+Quick Start
+-----------
+Create simple callable middleware::
+
+    >>> async def timing_middleware(context, call_next):
+    ...     start = time.time()
+    ...     result = await call_next(context)
+    ...     elapsed = time.time() - start
+    ...     print(f"Request took {elapsed:.2f}s")
+    ...     return result
+
+Use with ReClient::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.middleware import MiddlewareChain
+    >>>
+    >>> chain = MiddlewareChain()
+    >>> await chain.use(timing_middleware)
+    >>>
+    >>> async with ReClient(middleware=chain) as client:
+    ...     response = await client.get("https://api.example.com")
+
+Class-based middleware with lifecycle::
+
+    >>> class DatabaseMiddleware:
+    ...     async def initialize(self, config=None):
+    ...         self.db = await connect_to_database()
+    ...
+    ...     async def __call__(self, context, call_next):
+    ...         context.custom_data["db"] = self.db
+    ...         return await call_next(context)
+    ...
+    ...     async def shutdown(self):
+    ...         await self.db.close()
+
+Architecture
+------------
+The middleware system consists of:
+* :class:`RequestContext` - Per-request state container
+* :class:`CallableMiddleware` - Protocol for simple function middleware
+* :class:`LifecycleMiddleware` - Protocol for stateful middleware with lifecycle
+* :class:`MiddlewareChain` - Manages and executes middleware in sequence
 """
 
 from .interface import CallableMiddleware, LifecycleMiddleware, Middleware

@@ -1,9 +1,22 @@
 """
-Default implementation of cache compression strategy using zlib.
+Default cache compression strategy (zlib).
 
-This module provides a default implementation of CacheCompressionStrategy that uses
-zlib for compression and decompression with configurable compression level and
-minimum size threshold.
+This module implements :class:`DefaultCacheCompressionStrategy`, the
+reference compression strategy shipped with *rehttpx*.  It leverages Python
+stdlib :pymod:`zlib` to compress/decompress cached response bodies.
+
+Behaviour
+---------
+• Compresses only if payload size ≥ ``config.min_size``.
+• After compression, verifies *effectiveness*: ``len(comp) / len(orig)`` must
+  be < ``config.min_compression_ratio``.  Otherwise original data is kept.
+• Recognises zlib signatures before attempting decompression.
+
+Example
+~~~~~~~
+>>> from rehttpx.cache.compression.default import DefaultCacheCompressionStrategy
+>>> from rehttpx.cache.compression.config import CacheCompressionConfig
+>>> strategy = DefaultCacheCompressionStrategy(CacheCompressionConfig(min_size=512))
 """
 
 import zlib
@@ -16,11 +29,10 @@ logger = get_logger(__name__)
 
 
 class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
-    """Default implementation of CacheCompressionStrategy using zlib.
+    """Zlib implementation of :class:`CacheCompressionStrategy`.
 
-    This strategy implements compression using the zlib library with configurable
-    compression level. It only compresses data above a certain size threshold and
-    verifies that compression actually saves space before using the compressed version.
+    The strategy skips compression for small payloads and ensures the
+    resulting size reduction meets the *minimum compression ratio*.
     """
 
     # Common zlib compression header signatures
@@ -35,13 +47,12 @@ class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
         self.config = config or CacheCompressionConfig()
 
     def compress(self, data: bytes) -> bytes:
-        """Compress data if appropriate based on size and effectiveness.
+        """Compress data if thresholds are met.
 
-        Args:
-            data: The data to potentially compress
-
-        Returns:
-            Compressed data or original data if compression isn't appropriate
+        Returns compressed bytes or the original data if:
+        • Payload is below :pyattr:`config.min_size`
+        • Compression ratio is not sufficient
+        • zlib raises an exception
         """
         # Skip compression if data is too small
         if len(data) < self.config.min_size:
@@ -57,6 +68,17 @@ class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
 
         try:
             compressed = zlib.compress(data, level=self.config.compression_level)
+            if len(compressed) / len(data) >= self.config.min_compression_ratio:
+                logger.debug(
+                    "Compression not effective",
+                    extra={
+                        "event": "compress_ineffective",
+                        "orig_size": len(data),
+                        "compressed_size": len(compressed),
+                        "min_compression_ratio": self.config.min_compression_ratio,
+                    },
+                )
+                return data
             logger.debug(
                 "Data compressed",
                 extra={
@@ -74,13 +96,10 @@ class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
             return data
 
     def decompress(self, data: bytes) -> bytes:
-        """Decompress data if it appears to be compressed with zlib.
+        """Decompress zlib-compressed data if recognised.
 
-        Args:
-            data: The potentially compressed data
-
-        Returns:
-            Decompressed data if compressed, or original data
+        Falls back to returning *data* unchanged on signature mismatch or
+        decompression errors.
         """
         # Check if data appears to be zlib compressed (has zlib header)
         if (

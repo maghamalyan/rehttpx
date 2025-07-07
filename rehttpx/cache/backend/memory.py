@@ -1,10 +1,38 @@
 """
 In-memory cache backend implementation.
 
-This module provides a simple in-memory cache implementation that stores
-data in local memory with TTL-based expiration. It's suitable
-for single-process applications or when simplicity is preferred over distributed capabilities.
+This module provides :class:`MemoryCacheBackend`, a lightweight cache store
+that keeps responses in the current Python process memory with optional
+**time-to-live (TTL)** eviction.  It is ideal for:
 
+• Single-process applications
+• Unit tests where deterministic, fast storage is required
+• Scenarios where external services (e.g. Redis) are unavailable or
+  overkill
+
+Unlike distributed backends, the cache is **not** shared across multiple
+processes or machines and is flushed when the application exits.
+
+Quick start
+-----------
+Use through the backend factory::
+
+    >>> from rehttpx.cache.backend import MemoryCacheBackendConfig
+    >>> from rehttpx.cache.backend.factory import from_config
+    >>> cache = from_config(MemoryCacheBackendConfig(max_size=1000))
+
+Or wire it directly into :class:`rehttpx.ReClient`::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.cache import CacheMiddleware, CacheConfig
+    >>> from rehttpx.cache.backend import MemoryCacheBackendConfig
+    >>> backend = MemoryCacheBackendConfig()
+    >>> client = ReClient(cache=CacheConfig())
+
+Security considerations
+~~~~~~~~~~~~~~~~~~~~~~~
+Because cached data lives in RAM, ensure your host system is secured.  No
+encryption at rest is provided.
 """
 
 import asyncio
@@ -21,20 +49,15 @@ logger = get_logger(__name__)
 class MemoryCacheBackend(CacheBackend):
     """In-memory cache implementation with TTL support.
 
-    This cache implementation stores data in memory with expiration time
-    support. It allows for fast read/write operations and automatic expiration
-    of cached items based on TTL.
+    The backend stores each entry as a tuple ``(value: bytes, expiry: float)``
+    in an internal dict protected by an :class:`asyncio.Lock`.  When
+    ``max_size`` is reached the *oldest* key (in insertion order) is evicted.
 
-    Features:
-    - Fast read/write operations (no network/disk latency)
-    - Automatic expiration of cached items based on TTL
-    - Maximum cache size limitation with LRU-like eviction
-    - Thread-safe operations through asyncio locks
-
-    Limitations:
-    - Not shared across processes or servers
-    - Limited by available memory
-    - Cache is lost when process restarts
+    Thread-safety / coroutine-safety
+    --------------------------------
+    Accesses are serialised with a single lock which is sufficient for the
+    typical light workloads this backend targets.  If you expect a large
+    number of concurrent requests consider using the Redis backend instead.
     """
 
     def __init__(self, config: MemoryCacheBackendConfig):

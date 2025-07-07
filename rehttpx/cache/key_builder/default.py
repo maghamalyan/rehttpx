@@ -21,7 +21,12 @@ if TYPE_CHECKING:
 
 
 class DefaultCacheKeyBuilder(CacheKeyBuilder):
-    """Default implementation of CacheKeyBuilder protocol.
+    """Default implementation of :class:`CacheKeyBuilder`.
+
+    Security
+    ~~~~~~~~
+    Be mindful when `include_body=True` or `include_headers=True` — sensitive
+    tokens may leak into cache metadata (though not into the value itself).
 
     Generates cache keys based on request method, URL, query parameters,
     and optionally headers and body content. The keys are MD5 hashes of
@@ -43,6 +48,12 @@ class DefaultCacheKeyBuilder(CacheKeyBuilder):
 
         Args:
             config: Configuration for key generation behavior. If None, uses defaults.
+                :class:`KeyBuilderConfig` parameters:
+                - include_scheme_authority (bool): Include scheme and authority in the cache key.
+                - normalize_query (bool): Normalize query parameters in the cache key.
+                - include_headers (bool): Include headers in the cache key.
+                - cache_headers (list): List of headers to include in the cache key.
+                - include_body (bool): Include request body in the cache key.
         """
         self.config = config or KeyBuilderConfig()
 

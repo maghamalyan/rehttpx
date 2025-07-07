@@ -1,8 +1,9 @@
 """
-Configuration for the default cache compression strategy.
+Configuration objects for cache compression strategies.
 
-This module provides configuration classes for the default zlib-based
-cache compression strategy.
+Currently only :class:`CacheCompressionConfig` is provided, used by the
+default zlib-based strategy.  Future strategies may accept their own config
+objects but should keep a superset of these common fields when possible.
 """
 
 from dataclasses import dataclass, field
@@ -10,27 +11,44 @@ from dataclasses import dataclass, field
 
 @dataclass
 class CacheCompressionConfig:
-    """Configuration for the DefaultCacheCompressionStrategy.
+    """Settings for :class:`~rehttpx.cache.compression.default.DefaultCacheCompressionStrategy`.
 
-    Attributes:
-        compression_level: zlib compression level (1-9)
-            Default: 6
-            Range: 1-9 (1 = fastest, 9 = best compression)
+    Parameters
+    ----------
+    compression_level : int, default ``6``
+        Standard zlib compression level from *1* (fast) to *9* (best
+        compression).
+    min_size : int, default ``1024``
+        Payloads smaller than this threshold (in **bytes**) are stored
+        uncompressed to avoid overhead.
+    min_compression_ratio : float, default ``0.9``
+        The compressed size divided by the original size must be lower than
+        this ratio to accept the compressed variant.  A value of ``1.0``
+        disables the effectiveness check.
 
-        min_size: Minimum data size in bytes to apply compression
-            Default: 1024 bytes (1KB)
-            Data smaller than this will not be compressed
+    Example
+    -------
+    >>> from rehttpx.cache.compression.config import CacheCompressionConfig
+    >>> cfg = CacheCompressionConfig(compression_level=4, min_size=2048)
     """
 
     compression_level: int = field(default=6)
     min_size: int = field(default=1024)
+    min_compression_ratio: float = field(default=0.9)
 
     def __post_init__(self):
         """Validate configuration values."""
-        if self.compression_level < 1 or self.compression_level > 9:
+        if not 1 <= self.compression_level <= 9:
             raise ValueError(
-                f"compression_level must be between 1 and 9, got {self.compression_level}"
+                "compression_level must be between 1 and 9, got"
+                f" {self.compression_level}"
             )
 
         if self.min_size < 0:
             raise ValueError(f"min_size must be non-negative, got {self.min_size}")
+
+        if not 0 < self.min_compression_ratio <= 1:
+            raise ValueError(
+                "min_compression_ratio must be in the range (0, 1], got"
+                f" {self.min_compression_ratio}"
+            )

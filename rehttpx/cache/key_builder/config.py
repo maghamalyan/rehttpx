@@ -1,8 +1,20 @@
 """
-Configuration for cache key builders.
+Configuration objects for cache *key builders*.
 
-This module defines the configuration options for cache key builders,
-providing a structured way to customize key generation behavior.
+Adjust these parameters to influence how unique a cache entry is.  *Broader*
+keys (fewer request attributes) yield higher hit-rates but risk serving stale
+responses if the omitted attributes matter to the server.
+
+Security Note: Be cautious when including sensitive information in cache keys,
+as this may inadvertently expose that information to unauthorized parties.
+
+Example
+-------
+Only include path+query and HTTP method::
+
+    >>> from rehttpx.cache.key_builder import KeyBuilderConfig, DefaultCacheKeyBuilder
+    >>> cfg = KeyBuilderConfig(include_scheme_authority=False, include_headers=False, include_body=False)
+    >>> builder = DefaultCacheKeyBuilder(cfg)
 """
 
 from dataclasses import dataclass, field
@@ -46,6 +58,9 @@ class KeyBuilderConfig:
             Examples: True, False
             Note: When True, the hash of the request body is included in the cache key for
             methods like POST, PUT that have a body.
+
+    Security Note: Be cautious when including sensitive information in cache keys,
+    as this may inadvertently expose that information to unauthorized parties.
     """
 
     include_headers: bool = field(default=False)

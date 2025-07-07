@@ -1,19 +1,27 @@
 """
-Middleware interface protocol definitions.
+Middleware protocol definitions for flexible request processing.
 
-This module defines middleware protocols that provide an alternative
-callable-based middleware interface. The protocols enforce type consistency
-for middleware implementations while allowing more flexible and concise
-implementations than the class-based approach.
+This module defines the core protocols that middleware components must implement,
+providing both simple callable interfaces and full lifecycle management.
 
-The module provides three types:
-- CallableMiddleware: Basic middleware protocol with only the __call__ method
-- LifecycleMiddleware: Extended middleware protocol with initialization and cleanup methods
-- Middleware: Union type representing either a CallableMiddleware or LifecycleMiddleware
+Protocol Types
+--------------
+* :class:`CallableMiddleware` - Simple function-based middleware
+* :class:`LifecycleMiddleware` - Stateful middleware with init/cleanup
+* :class:`Middleware` - Union type accepting either protocol
 
-Callable middleware is more functional in nature and can be simpler to compose
-and test than class-based middleware when complex state is not needed. The lifecycle
-middleware adds support for asynchronous initialization and shutdown operations.
+The callable approach is ideal for stateless operations like logging or timing,
+while lifecycle middleware supports complex scenarios requiring resource management
+like database connections or external service integrations.
+
+Design Philosophy
+-----------------
+These protocols enable both functional and object-oriented middleware patterns:
+
+* **Functional**: Simple async functions for lightweight operations
+* **Object-oriented**: Classes with state and lifecycle for complex scenarios
+* **Composable**: Mix and match different middleware types in chains
+* **Type-safe**: Full typing support with runtime checking
 """
 
 from typing import Awaitable, Callable, Protocol, runtime_checkable

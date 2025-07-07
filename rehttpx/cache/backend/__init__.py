@@ -1,48 +1,48 @@
 """
-Cache backend module for rehttpx.
+Cache backend subpackage for **rehttpx**.
 
-This module provides cache backend implementations for storing HTTP responses.
-It defines a protocol interface that all cache backends must implement and
-provides concrete implementations for memory and Redis.
+This subpackage contains everything related to HTTP response caching:
 
-Usage:
-    # Using the memory cache backend
-    from rehttpx.cache.backend import MemoryCacheBackend
-    from rehttpx.cache import MemoryCacheBackendConfig
+• :class:`~rehttpx.cache.backend.interface.CacheBackend` – the minimal async
+  protocol every storage backend must follow.
+• Built-in backends:
+    – :pymod:`rehttpx.cache.backend.memory`  (process-local storage)
+    – :pymod:`rehttpx.cache.backend.redis`   (distributed storage)
+• Dataclass configurations for each backend (exported here for convenience).
+• :func:`~rehttpx.cache.backend.factory.from_config` – factory helper that
+  resolves a configuration object into a ready-to-use backend instance.
 
-    memory_config = MemoryCacheBackendConfig(max_size=100)
-    cache_backend = MemoryCacheBackend(memory_config)
+Quick start
+-----------
+In-memory backend via factory::
 
-    # Using the Redis cache backend
-    from rehttpx.cache.backend import RedisCacheBackend
-    from rehttpx.cache import RedisCacheBackendConfig, RedisConnectionConfig
+    >>> from rehttpx.cache.backend import MemoryCacheBackendConfig, from_config
+    >>> backend = from_config(MemoryCacheBackendConfig(max_size=100))
+    >>> await backend.initialize()
 
-    # Option 1: Using connection config
-    conn_config = RedisConnectionConfig(
-        host="localhost",
-        port=6379,
-    )
-    redis_config = RedisCacheBackendConfig(
-        connection=conn_config,
-        key_prefix="myapp:"
-    )
-    cache_backend = RedisCacheBackend(redis_config)
+Redis backend with custom connection::
 
-    # Option 2: Using existing Redis client
-    import redis.asyncio as redis
-    redis_client = redis.Redis(host="localhost", port=6379)
-    redis_config = RedisCacheBackendConfig(
-        connection=redis_client,
-        key_prefix="myapp:"
-    )
-    cache_backend = RedisCacheBackend(redis_config)
+    >>> from rehttpx.cache.backend import (
+    ...     RedisCacheBackendConfig,
+    ...     RedisConnectionConfig,
+    ...     from_config,
+    ... )
+    >>> from rehttpx.util.secret import Secret
+    >>> conn = RedisConnectionConfig(password=Secret("s3cr3t"))
+    >>> backend = from_config(RedisCacheBackendConfig(connection=conn))
 
-    # Basic operations with any backend
-    await cache_backend.set("key", b"value", ttl=60)
-    value = await cache_backend.get("key")
-    await cache_backend.delete("key")
-    await cache_backend.clear()
-    await cache_backend.close()
+Integrate into :class:`rehttpx.ReClient`::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.cache import CacheConfig
+    >>> client = ReClient(cache=CacheConfig(backend=backend))
+
+After obtaining a backend you can use it *manually* as well::
+
+    >>> await backend.set("key", b"value", ttl=60)
+    >>> data = await backend.get("key")
+    >>> await backend.clear()
+    >>> await backend.close()
 """
 
 from .interface import CacheBackend

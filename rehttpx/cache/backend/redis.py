@@ -1,17 +1,38 @@
 """
 Redis-based cache backend implementation.
 
-This module provides a Redis-based cache implementation that stores data in
-a Redis server, enabling distributed caching across multiple processes or servers.
-It's suitable for distributed applications where cache needs to be shared.
+This module provides :class:`RedisCacheBackend`, a distributed cache that
+persists items in a *Redis* server allowing multiple application instances
+to share the same cache.  Key capabilities include lazy connection
+establishment, connection pooling, per-item TTL, and automatic
+reconnection.
 
-The implementation includes:
-- Lazy connection establishment (only connects when needed)
-- Key prefixing to avoid collisions in shared Redis instances
-- Advanced connection pooling and resource management
-- Automatic reconnection with configurable retry policies
-- Robust error handling for Redis connection issues
-- Efficient key scanning for cache clearing operations
+Quick start
+-----------
+Via backend factory::
+
+    >>> from rehttpx.cache.backend import RedisCacheBackendConfig
+    >>> from rehttpx.cache.backend.factory import from_config
+    >>> cfg = RedisCacheBackendConfig(key_prefix="rehttpx:")
+    >>> backend = from_config(cfg)
+    >>> await backend.initialize()
+
+Integrate directly with :class:`rehttpx.ReClient`::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.cache import CacheConfig
+    >>> from rehttpx.cache.backend import RedisCacheBackendConfig
+    >>> from rehttpx.cache.backend.redis import RedisCacheBackend
+    >>> backend = RedisCacheBackend(RedisCacheBackendConfig())
+    >>> client = ReClient(cache=CacheConfig(backend=backend))
+
+Security considerations
+~~~~~~~~~~~~~~~~~~~~~~
+• Enable TLS on your Redis deployment (or use *rediss://*) to protect
+  in-transit data which may contain sensitive request/response payloads.
+• Use a strong password or authentication mechanism; the password should be
+  wrapped in :class:`rehttpx.util.secret.Secret` inside
+  :class:`RedisConnectionConfig`.
 """
 
 from rehttpx.logging import get_logger
@@ -31,19 +52,19 @@ logger = get_logger(__name__)
 class RedisCacheBackend(CacheBackend):
     """Redis-based cache implementation with TTL support and connection pooling.
 
-    This cache implementation stores data in Redis, providing a distributed,
-    persistent caching solution. It's suitable for distributed applications
-    where cache needs to be shared across multiple instances or processes.
+    This backend connects lazily; the first cache operation triggers
+    establishment of a connection or retrieval from an internal pool.  A
+    jittered back-off retry strategy mitigates *Redis* outages without
+    blocking the event loop for extended periods.
 
-    Features:
-    - Distributed caching across multiple processes/servers
-    - Persistent storage (survives application restarts)
-    - Automatic key expiration based on TTL
-    - Key prefixing to avoid collisions in shared Redis instances
-    - Lazy connection establishment (only connects when needed)
-    - Connection pooling for improved performance under load
-    - Automatic reconnection with configurable retry policy
-    - Robust error handling with detailed logging
+    Performance tips
+    ----------------
+    • Increase ``max_connections`` in
+      :class:`~rehttpx.cache.backend.config.RedisConnectionConfig` under high
+      concurrency.
+    • Prefer small ``key_prefix`` values to reduce memory overhead.
+    • Use *binary* responses by keeping ``decode_responses`` to *False* (the
+      default).
     """
 
     def __init__(
@@ -243,8 +264,7 @@ class RedisCacheBackend(CacheBackend):
                         await self._redis.aclose()
                     except Exception:
                         pass  # Ignore errors during cleanup of failed connection
-                    finally:
-                        self._redis = None
+                    self._redis = None
 
                 # If this is not the last attempt, wait and continue to next iteration
                 if self._reconnect_attempts < self._config.reconnect_attempts > 0:
@@ -362,8 +382,7 @@ class RedisCacheBackend(CacheBackend):
                         await self._redis.aclose()
                     except Exception:
                         pass  # Ignore errors during cleanup of failed connection
-                    finally:
-                        self._redis = None
+                    self._redis = None
 
                 # If this is not the last attempt, wait and continue to next iteration
                 if attempt < attempts_left - 1:

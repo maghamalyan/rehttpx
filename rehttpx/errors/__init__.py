@@ -1,18 +1,50 @@
 """
-Error handling infrastructure for the rehttpx library.
+Rehttpx exception hierarchy and error handling.
 
-This module provides a comprehensive error handling system for HTTP requests,
-with a rich hierarchy of exception types that represent different error
-conditions. The error system includes:
+This package provides a comprehensive exception system for HTTP operations,
+extending httpx's error model with enhanced context and retry logic.
 
-- Base exception types (HTTPError, NetworkError, etc.)
-- Status code specific exceptions (BadRequestError, NotFoundError, etc.)
-- Middleware-specific exceptions (CircuitBreakerError, RateLimitError, etc.)
-- Error handling and mapping logic via the ErrorHandler class
+Exception Hierarchy
+-------------------
+All exceptions inherit from :class:`HTTPError`, which provides:
 
-The exceptions provide rich context about failed requests, including the
-original request details, response data, and the underlying cause. They
-also include logic for determining if errors are retryable.
+* Rich context (request, response, original error)
+* Retry eligibility detection via ``is_retryable()``
+* Structured error details
+
+Key exception categories:
+
+* **Network errors**: :class:`NetworkError`, :class:`ConnectTimeoutError`
+* **Client errors (4xx)**: :class:`BadRequestError`, :class:`NotFoundError`
+* **Server errors (5xx)**: :class:`InternalServerError`, :class:`BadGatewayError`
+* **Middleware errors**: :class:`RateLimitError`, :class:`CacheError`
+
+Usage
+-----
+Exceptions are automatically raised by :class:`rehttpx.ReClient`::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.errors import NotFoundError, ServerError
+    >>>
+    >>> async with ReClient() as client:
+    ...     try:
+    ...         response = await client.get("https://api.example.com/missing")
+    ...     except NotFoundError as e:
+    ...         print(f"Resource not found: {e.request.url}")
+    ...         if e.is_retryable():
+    ...             print("This error can be retried")
+
+Error handlers can inspect the full context::
+
+    >>> try:
+    ...     response = await client.post("https://api.example.com/data")
+    ... except HTTPError as e:
+    ...     print(f"Status: {e.status_code}")
+    ...     print(f"Request: {e.request.method} {e.request.url}")
+    ...     if e.response:
+    ...         print(f"Response: {e.response.text}")
+    ...     if e.original_error:
+    ...         print(f"Cause: {e.original_error}")
 """
 
 from .exceptions import (

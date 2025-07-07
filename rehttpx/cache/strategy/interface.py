@@ -1,6 +1,9 @@
 """
 Protocol definition for cache strategies.
 
+A *strategy* dictates **if and how** a particular HTTP response gets cached.
+Whereas the *backend* persists bytes, the strategy makes policy decisions.
+
 This module defines the protocol interface that all cache strategies must implement.
 Strategies determine when a request is cacheable, calculate TTLs, and handle
 other caching policy decisions.
@@ -16,7 +19,7 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class CacheStrategy(Protocol):
-    """Protocol defining the interface for cache strategies.
+    """Decision-making contract for caching policy.
 
     Cache strategies determine when and how to cache HTTP responses. They implement
     policy decisions like determining if a request is cacheable, calculating TTL values,
@@ -25,6 +28,11 @@ class CacheStrategy(Protocol):
     Implementations of this protocol can encapsulate different caching policies,
     such as RFC-compliant caching, simplified caching, or custom domain-specific
     caching rules.
+
+    Example
+    -------
+    >>> strategy = DefaultCacheStrategy()
+    >>> cacheable = strategy.is_cacheable(context)
     """
 
     def is_cacheable(self, context: "RequestContext") -> bool:

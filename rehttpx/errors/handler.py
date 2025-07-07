@@ -1,16 +1,22 @@
 """
-Error handling logic for HTTP requests and responses.
+HTTP error handling and exception mapping.
 
-This module provides the central error handling logic for the rehttpx library,
-with a focus on translating HTTP status codes and transport exceptions into
-a rich hierarchy of typed exceptions. The ErrorHandler class serves as the
-main component that:
+This module provides the core error handling logic that converts HTTP responses
+and transport exceptions into Rehttpx's rich exception hierarchy.
 
-- Maps HTTP status codes to specific exception types
-- Converts low-level httpx exceptions into library exception hierarchy
-- Normalizes error information for consistent handling
-- Adds context to errors for better debugging
-- Enables standardized error handling throughout the library
+Key Functions
+-------------
+* :func:`handle_response` - Maps HTTP status codes to specific exceptions
+* :func:`handle_exception` - Converts transport errors to Rehttpx exceptions
+
+These functions are used internally by :class:`rehttpx.ReClient` to provide
+consistent, typed error handling across all HTTP operations.
+
+Example usage::
+
+    >>> from rehttpx.errors.handler import handle_response
+    >>> # This is typically called internally by ReClient
+    >>> handle_response(response)  # Raises NotFoundError for 404, etc.
 """
 
 from typing import Type, TYPE_CHECKING, Dict, Any

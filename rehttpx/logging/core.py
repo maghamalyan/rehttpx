@@ -1,4 +1,13 @@
-"""Core logging utilities.
+"""Core logging implementation with structured output and request correlation.
+
+This module provides the underlying logging infrastructure used by Rehttpx,
+including formatters, context management, and configuration utilities.
+
+Key Features:
+* JSON and key=value formatters with color support
+* Request ID context variables for correlation
+* Automatic masking of sensitive data
+* Environment-based configuration
 
 This module must remain dependency-free except for the stdlib.
 """
@@ -31,15 +40,33 @@ _request_id_var: ContextVar[str] = ContextVar("rehttpx_request_id", default="")
 
 
 def current_request_id() -> str:
-    """Return the request ID from the current context (may be empty)."""
+    """Return the current request ID from context.
+
+    Returns:
+        The request ID string, or empty string if not set.
+
+    Example:
+        >>> rid = current_request_id()
+        >>> if rid:
+        ...     print(f"Current request: {rid}")
+    """
 
     return _request_id_var.get()
 
 
 def set_request_id(rid: uuid.UUID) -> str:
-    """Generate a new RFC4122 v4 ID **and** set the context var.
+    """Set the request ID in the current context.
 
-    Returns the generated ID so callers can use it immediately.
+    Args:
+        rid: UUID to use as the request identifier.
+
+    Returns:
+        The string representation of the UUID.
+
+    Example:
+        >>> import uuid
+        >>> request_id = set_request_id(uuid.uuid4())
+        >>> print(f"Set request ID: {request_id}")
     """
     rids = str(rid)
     _request_id_var.set(rids)
@@ -185,10 +212,31 @@ def configure(
     extra_handlers: Optional[list[logging.Handler]] = None,
     force: bool = False,
 ) -> None:
-    """Configure the *root* rehttpx logger.
+    """Configure the root rehttpx logger with structured output.
 
-    This is safe to call multiple times. If ``force`` is False subsequent calls are
-    ignored unless parameters differ.
+    This is safe to call multiple times. If ``force`` is False, subsequent calls
+    are ignored unless parameters differ.
+
+    Args:
+        json: Use JSON formatter if True, key=value if False.
+              Defaults to REHTTPX_LOG_JSON environment variable.
+        level: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL).
+               Defaults to REHTTPX_LOG_LEVEL environment variable.
+        sensitive_headers: Additional header names to mask in logs.
+        sensitive_params: Additional parameter names to mask in logs.
+        extra_handlers: Additional log handlers to attach.
+        force: Force reconfiguration even if already configured.
+
+    Example:
+        >>> # Basic configuration
+        >>> configure(level="INFO", json=True)
+        >>>
+        >>> # With custom sensitive data masking
+        >>> configure(
+        ...     level="DEBUG",
+        ...     sensitive_headers={"x-custom-token"},
+        ...     sensitive_params={"client_secret"}
+        ... )
     """
 
     # If already configured and not forcing, early-exit
@@ -221,13 +269,50 @@ def configure(
 
 
 def set_level(level: str | int) -> None:
+    """Set the log level for the root rehttpx logger.
+
+    Args:
+        level: Log level (DEBUG, INFO, WARNING, ERROR, CRITICAL) or numeric value.
+
+    Example:
+        >>> set_level("DEBUG")
+        >>> set_level(logging.WARNING)
+    """
     _root_logger.setLevel(level)
 
 
 def add_handler(handler: logging.Handler) -> None:
+    """Add a custom handler to the root rehttpx logger.
+
+    Args:
+        handler: The logging handler to add.
+
+    Example:
+        >>> import logging
+        >>> file_handler = logging.FileHandler("rehttpx.log")
+        >>> add_handler(file_handler)
+    """
     _root_logger.addHandler(handler)
 
 
 def get_logger(name: Optional[str] = None) -> logging.LoggerAdapter:
+    """Get a rehttpx logger with automatic context injection.
+
+    Args:
+        name: Logger name. If None, returns the root rehttpx logger.
+              Child loggers inherit from the root configuration.
+
+    Returns:
+        A LoggerAdapter that automatically includes request context.
+
+    Example:
+        >>> # Module-level logger
+        >>> logger = get_logger(__name__)
+        >>> logger.info("Processing request", extra={"user_id": 123})
+        >>>
+        >>> # Root logger
+        >>> root_logger = get_logger()
+        >>> root_logger.debug("Debug message")
+    """
     base = _root_logger if name is None else _root_logger.getChild(name)
     return _RehttpxAdapter(base, {})

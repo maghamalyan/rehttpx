@@ -1,9 +1,15 @@
 """
-Callable cache middleware implementation.
+Rehttpx **cache middleware** (callable).
 
-This module provides a callable middleware implementation of the HTTP response caching
-functionality, using the LifecycleMiddleware protocol instead of the class-based approach.
-It supports pluggable caching strategies through a strategy pattern.
+Plug this middleware into the :class:`rehttpx.ReClient` pipeline to enable
+transparent HTTP response caching powered by the pluggable components
+configured via :class:`rehttpx.cache.config.CacheConfig`.
+
+Quick start::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.cache import CacheConfig
+    >>> client = ReClient(cache=CacheConfig())
 """
 
 from pickle import loads, dumps
@@ -54,15 +60,7 @@ class CacheMiddleware:
         self.compression = config.get_compression_strategy()
 
     async def initialize(self) -> None:
-        """Initialize the middleware with async operations if needed.
-
-        This method can be used for async setup tasks that couldn't be done in __init__,
-        such as establishing connections to remote cache servers or initializing
-        the cache backend.
-
-        Args:
-            config: Additional configuration options
-        """
+        """Async set-up (e.g., opening backend connections)."""
         await self.backend.initialize()
 
     async def __call__(

@@ -1,6 +1,9 @@
 """
 Protocol definition for cache compression strategies.
 
+Strategies decide **whether and how** to compress cached payloads.  They are
+hot-swappable via dependency injection in :py:class:`rehttpx.cache.CacheMiddleware`.
+
 This module defines the protocol interface that all cache compression strategies must implement.
 Strategies determine how to compress and decompress cache data based on internal criteria.
 """
@@ -23,8 +26,10 @@ class CacheCompressionStrategy(Protocol):
     def compress(self, data: bytes) -> bytes:
         """Compress the provided data if appropriate.
 
-        The strategy may choose not to compress data based on internal criteria
-        (e.g., if the data is too small or already compressed).
+        Implementations typically honour configuration thresholds such as
+        :pyattr:`~rehttpx.cache.compression.config.CacheCompressionConfig.min_size`
+        and *compression effectiveness* (compressed/original ratio) before
+        returning compressed output.
 
         Args:
             data: The data to potentially compress

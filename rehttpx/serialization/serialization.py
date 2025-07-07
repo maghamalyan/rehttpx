@@ -1,3 +1,14 @@
+"""Core serialization and deserialization functionality.
+
+This module provides the core functions for converting Python objects to and
+from JSON-compatible data structures. It supports multiple serialization
+frameworks with intelligent type detection and graceful error handling.
+
+The serialization system is designed to be flexible and robust, handling
+missing dependencies gracefully and providing clear error messages for
+unsupported operations.
+"""
+
 from typing import Any, Type, TypeVar
 
 from rehttpx.logging import get_logger
@@ -9,16 +20,99 @@ logger = get_logger(__name__)
 
 
 class DeserializationError(Exception):
+    """Exception raised when deserialization fails.
+
+    This exception is raised when the deserialize function cannot convert
+    JSON data back to the requested Python object type. Common causes include:
+
+    * Invalid JSON data structure for the target type
+    * Missing required fields in the data
+    * Type validation failures (for Pydantic models)
+    * Unsupported target model type
+
+    Example:
+        >>> try:
+        ...     deserialize({"invalid": "data"}, User)
+        ... except DeserializationError as e:
+        ...     print(f"Failed to deserialize: {e}")
+    """
+
     pass
 
 
 class SerializationError(Exception):
+    """Exception raised when serialization fails.
+
+    This exception is raised when the serialize function cannot convert
+    a Python object to JSON-compatible data. Common causes include:
+
+    * Unsupported object type (not dataclass, Pydantic model, or JSON-serializable)
+    * Complex nested objects that cannot be serialized
+    * Circular references in object structure
+    * Missing required serialization dependencies
+
+    Example:
+        >>> try:
+        ...     serialize(complex_object)
+        ... except SerializationError as e:
+        ...     print(f"Cannot serialize object: {e}")
+    """
+
     pass
 
 
 def serialize(obj: Any) -> dict[str, Any]:
-    """
-    Serialize a dataclass, Pydantic model, or any JSON-serializable object to a JSON string.
+    """Convert a Python object to a JSON-compatible dictionary.
+
+    This function intelligently detects the object type and applies the
+    appropriate serialization strategy. It supports dataclasses, Pydantic
+    models, and falls back to generic JSON serialization for other types.
+
+    The function handles missing dependencies gracefully - if Pydantic is
+    not installed, dataclass serialization still works, and vice versa.
+
+    Supported Types:
+    * **Dataclasses** - Uses dataclasses.asdict() for field extraction
+    * **Pydantic models** - Uses model.model_dump(mode="json") for serialization
+    * **JSON-serializable objects** - Direct conversion for basic types
+
+    Args:
+        obj: The Python object to serialize. Must be a dataclass, Pydantic
+             model, or JSON-serializable object.
+
+    Returns:
+        A dictionary containing the serialized object data, suitable for
+        JSON encoding or HTTP request bodies.
+
+    Raises:
+        SerializationError: If the object type is not supported or
+                           serialization fails for any reason.
+
+    Examples:
+        Serialize a dataclass::
+
+            >>> from dataclasses import dataclass
+            >>>
+            >>> @dataclass
+            ... class User:
+            ...     name: str
+            ...     age: int
+            >>>
+            >>> user = User(name="Alice", age=30)
+            >>> serialize(user)
+            {'name': 'Alice', 'age': 30}
+
+        Serialize a Pydantic model::
+
+            >>> from pydantic import BaseModel
+            >>>
+            >>> class Product(BaseModel):
+            ...     name: str
+            ...     price: float
+            >>>
+            >>> product = Product(name="Laptop", price=999.99)
+            >>> serialize(product)
+            {'name': 'Laptop', 'price': 999.99}
     """
     # Try dataclass
     try:
@@ -67,11 +161,60 @@ def serialize(obj: Any) -> dict[str, Any]:
 
 
 def deserialize(data: dict[str, Any], model: Type[ModelType]) -> ModelType:
-    """
-    Deserialize a JSON string to a Python object. If `model` is provided, attempts to instantiate:
-      - a dataclass (if model is a dataclass)
-      - a Pydantic model (if model is a subclass of pydantic.BaseModel)
-      - otherwise, returns a dict
+    """Convert JSON-compatible data back to a typed Python object.
+
+    This function takes a dictionary of data (typically from JSON) and
+    converts it back to the specified Python object type. It supports
+    dataclasses and Pydantic models with intelligent type detection.
+
+    The function handles missing dependencies gracefully and provides
+    clear error messages for unsupported operations or invalid data.
+
+    Supported Types:
+    * **Dataclasses** - Direct instantiation with keyword arguments
+    * **Pydantic models** - Uses model.model_validate() with full validation
+
+    Args:
+        data: Dictionary containing the object data to deserialize.
+              Must contain all required fields for the target type.
+        model: The target class type to deserialize to. Must be a
+               dataclass or Pydantic BaseModel subclass.
+
+    Returns:
+        An instance of the specified model type, populated with the
+        provided data and validated according to the model's rules.
+
+    Raises:
+        DeserializationError: If the model type is not supported, required
+                             fields are missing, or validation fails.
+
+    Examples:
+        Deserialize to a dataclass::
+
+            >>> from dataclasses import dataclass
+            >>>
+            >>> @dataclass
+            ... class User:
+            ...     name: str
+            ...     age: int
+            >>>
+            >>> data = {'name': 'Alice', 'age': 30}
+            >>> user = deserialize(data, User)
+            >>> user
+            User(name='Alice', age=30)
+
+        Deserialize to a Pydantic model::
+
+            >>> from pydantic import BaseModel
+            >>>
+            >>> class Product(BaseModel):
+            ...     name: str
+            ...     price: float
+            >>>
+            >>> data = {'name': 'Laptop', 'price': 999.99}
+            >>> product = deserialize(data, Product)
+            >>> product
+            Product(name='Laptop', price=999.99)
     """
     if model is None:
         raise DeserializationError("No model provided")

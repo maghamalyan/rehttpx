@@ -24,88 +24,52 @@ from .backend.config import MemoryCacheBackendConfig
 @dataclass
 class CacheConfig:
     """
-    Configuration for response caching.
+    High-level configuration object for Rehttpx caching middleware.
 
-    This class configures the caching middleware, which can store and retrieve HTTP responses
-    to improve performance and reduce load on backend services. It supports different cache
-    backends like in-memory and Redis.
+    Instantiate this dataclass and pass it to :class:`rehttpx.ReClient` via the
+    ``cache`` kwarg.  It wires together the four pluggable caching
+    components:
 
-    Attributes:
-        backend: The cache backend configuration (Redis or memory).
-            Default: None
-            Note: If None, caching will be disabled even if enabled=True. Choose MemoryCacheOptions
-            for simplicity or RedisCacheOptions for persistence and sharing.
+    1. **Backend** – where bytes are stored (:pymod:`memory`, :pymod:`redis`, …)
+    2. **Strategy** – when/for how long to cache (see
+       :class:`rehttpx.cache.strategy.CacheStrategy`)
+    3. **Key builder** – how to derive a lookup key from a request
+    4. **Compression** – optional on-the-fly body compression
 
-        strategy: Cache strategy or strategy configuration.
-            Default: None
-            Note: Controls caching policies such as which responses to cache and for how long.
-            Can be a CacheStrategy instance or a CacheStrategyConfig.
+    Each field accepts **either** a fully-constructed instance **or** a
+    corresponding *Config* object that will be resolved lazily using the
+    ``*.factory.from_config`` helpers.
 
-        key_builder: Cache key builder or key builder configuration.
-            Default: None
-            Note: Controls how cache keys are generated from requests.
-            Can be a CacheKeyBuilder instance or a KeyBuilderConfig.
+    Examples
+    --------
+    In-memory backend with defaults::
 
-        compression_strategy: Cache compression strategy.
-            Default: None
-            Note: Controls compression of cached data. If provided, overrides the default
-            compression strategy even if use_compression is True.
+        >>> from rehttpx import ReClient
+        >>> from rehttpx.cache import CacheConfig
+        >>> client = ReClient(cache=CacheConfig())
 
-    Examples:
-        Basic cache configuration with in-memory backend:
-        ```python
-        cache_config = CacheConfig(
-            backend=MemoryCacheOptions(max_size=500)
-        )
-        ```
+    Redis backend, gzip compression, custom key builder::
 
-        Redis cache configuration with compression:
-        ```python
-        cache_config = CacheConfig(
-            backend=RedisCacheOptions(
-                host="redis.example.com",
-                port=6379
-            ),
-            use_compression=True,  # Compress cached responses
-            compression_level=6     # Medium compression level
-        )
-        ```
+        >>> from rehttpx import ReClient
+        >>> from rehttpx.cache import CacheConfig
+        >>> from rehttpx.cache.backend.config import RedisCacheBackendConfig, RedisConnectionConfig
+        >>> from rehttpx.cache.compression.config import CacheCompressionConfig
+        >>> from rehttpx.cache.key_builder import KeyBuilderConfig
+        >>> from rehttpx.util.secret import Secret
 
-        Advanced cache configuration with custom strategies:
-        ```python
-        from rehttpx.cache.compression import DefaultCacheCompressionConfig, DefaultCacheCompressionStrategy
+        >>> backend_cfg = RedisCacheBackendConfig(
+        ...     connection=RedisConnectionConfig(password=Secret("s3cr3t")),
+        ...     key_prefix="api:"
+        ... )
+        >>> compression_cfg = CacheCompressionConfig(compression_level=6)
+        >>> key_cfg = KeyBuilderConfig(include_headers=True, cache_headers=["Accept"])
+        >>> cache_cfg = CacheConfig(
+        ...     backend=backend_cfg,
+        ...     compression_strategy=compression_cfg,
+        ...     key_builder=key_cfg,
+        ... )
+        >>> client = ReClient(cache=cache_cfg)
 
-        # Custom compression strategy
-        compression_config = DefaultCacheCompressionConfig(
-            compression_level=9,  # Maximum compression
-            min_size=512,         # Compress from 512 bytes
-            min_compression_ratio=0.85  # Keep if at least 15% savings
-        )
-        compression = DefaultCacheCompressionStrategy(compression_config)
-
-        cache_config = CacheConfig(
-            backend=MemoryCacheOptions(),
-            compression_strategy=compression,
-            use_compression=True
-        )
-        ```
-
-        Custom cache key builder:
-        ```python
-        from rehttpx.cache.key_builder import KeyBuilderConfig, DefaultCacheKeyBuilder
-
-        # Custom key builder configuration
-        key_config = KeyBuilderConfig(
-            include_headers=True,
-            cache_headers=["Accept", "Accept-Language"],
-            normalize_query=True
-        )
-
-        cache_config = CacheConfig(
-            backend=MemoryCacheOptions(),
-            key_builder=DefaultCacheKeyBuilder(key_config)
-        )
-        ```
     """
 
     backend: CacheBackend | CacheBackendConfig = field(

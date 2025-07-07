@@ -1,13 +1,38 @@
 """
-Interface protocol for cache backend implementations.
+Cache backend protocol definition.
 
-This module defines the protocol interface that all cache backends must implement.
-It provides the contract for basic cache operations including get, set,
-delete, clear, and close methods. The interface is designed to be minimal
-yet complete for HTTP response caching needs.
+This module defines :class:`CacheBackend`, a **runtime-checkable**
+:class:`typing.Protocol` that every cache backend in *rehttpx* must
+implement.  The protocol purposefully remains small—only the operations
+required by :pyclass:`rehttpx.middleware.CacheMiddleware`—so that custom
+backends can be written with minimal boilerplate.
 
-Cache backends are used by the CacheMiddleware component to store and retrieve
-HTTP responses. All operations are async to support asynchronous IO.
+Key design considerations
+------------------------
+• *Async-only API* – all operations are declared ``async`` to avoid blocking
+  the event loop during I/O (e.g. network, disk).
+• *Serializer-agnostic* – values are exchanged as ``bytes``.  Middleware is
+  responsible for serialising/deserialising :pyclass:`httpx.Response`.
+• *TTL support* – :pymeth:`set` accepts an optional ``ttl`` so each backend
+  can apply per-item expiry.
+
+Example
+~~~~~~~
+Here is a *no-op* backend useful for testing::
+
+    from typing import Optional
+    from rehttpx.cache.backend.interface import CacheBackend
+
+    class NoopCache(CacheBackend):
+        async def initialize(self) -> None: ...
+        async def get(self, key: str) -> Optional[bytes]: return None
+        async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None: ...
+        async def delete(self, key: str) -> None: ...
+        async def clear(self) -> None: ...
+        async def close(self) -> None: ...
+
+Such implementation can then be injected via :func:`rehttpx.cache.backend.factory.from_config`
+or wired manually into the middleware chain.
 """
 
 from typing import Optional, Protocol, runtime_checkable
@@ -15,20 +40,18 @@ from typing import Optional, Protocol, runtime_checkable
 
 @runtime_checkable
 class CacheBackend(Protocol):
-    """Protocol defining the interface for cache storage implementations.
+    """Minimal async interface that all cache storage backends must expose.
 
-    This interface provides the fundamental operations needed for any cache
-    backend implementation, including storing, retrieving, and managing cached
-    data. All cache implementations in the library (such as memory and Redis)
-    implement this interface.
+    Implementations **must** be safe for concurrent use across multiple
+    asyncio tasks and should strive to be idempotent where noted.  Unless
+    otherwise documented, methods are expected to raise only subclasses of
+    :class:`Exception` specific to the backend technology (e.g.
+    ``aioredis.RedisError``).  The middleware will treat any raised
+    exception as a cache *miss* and continue without failing the request.
 
-    Concrete implementations must handle:
-    - Serialization/deserialization of values if needed
-    - Time-to-live (TTL) expiration management
-    - Thread/async safety
-    - Resource management (connections, memory)
-
-    Custom cache backends should implement this protocol.
+    Developers are free to extend the API beyond this protocol but should
+    remain backward-compatible with these core operations to keep plug-and-
+    play capability.
     """
 
     async def initialize(self) -> None:

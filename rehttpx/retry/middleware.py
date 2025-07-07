@@ -1,32 +1,31 @@
 """
-Retry middleware using the LifecycleMiddleware protocol.
+Retry middleware for intelligent request retry handling.
 
-This module provides a middleware component that automatically retries
-failed HTTP requests based on configurable policies. It's designed to
-handle transient failures like network issues, server errors, and rate
-limiting with intelligent retry logic.
+This module provides the :class:`RetryMiddleware` component that implements
+sophisticated retry logic for HTTP requests. The middleware automatically
+handles transient failures using configurable policies, exponential backoff,
+and intelligent decision-making to improve request reliability.
 
-Key features:
-- Configurable maximum retry attempts
-- Exponential backoff with jitter for retry timing
-- Status code-based retry decisions
-- Method-based retry filtering (safe methods)
-- Exception type-based retry decisions
-- Support for Retry-After headers
-- Customizable backoff parameters
+Key Features:
+* Configurable retry attempts with exponential backoff and jitter
+* Method-based retry filtering for safety (idempotent methods by default)
+* Status code and exception-based retry conditions
+* Retry-After header support for server-guided timing
+* Comprehensive telemetry integration with metrics and structured logging
+* Thread-safe operation for high-concurrency environments
 
-The middleware can be configured to only retry specific HTTP methods
-that are considered idempotent/safe (GET, HEAD, OPTIONS, etc.) and
-to recognize specific status codes or exception types as retryable.
+The middleware integrates seamlessly with Rehttpx's middleware pipeline,
+intercepting failed requests and applying retry logic before propagating
+failures to the application layer. It respects server timing hints and
+uses jitter to prevent thundering herd problems.
 """
 
 import asyncio
 from typing import Awaitable, Callable
 
-from .. import HTTPError
 from ..middleware.interface import CallableMiddleware
 from ..middleware.context import RequestContext
-from ..errors import RetryLimitExceeded
+from ..errors import RetryLimitExceeded, HTTPError
 from .config import RetryConfig
 from .strategy import RetryStrategy
 from .strategy.factory import from_config as retry_strategy_from_config
@@ -43,11 +42,53 @@ logger = get_logger(__name__)
 
 
 class RetryMiddleware(CallableMiddleware):
-    """Callable middleware for retrying failed requests.
+    """Middleware component for intelligent HTTP request retry handling.
 
-    This middleware implements the LifecycleMiddleware protocol to provide
-    automatic retry functionality for failed HTTP requests. It delegates
-    retry decisions and backoff calculations to a configurable RetryStrategy.
+    This middleware implements sophisticated retry logic to automatically
+    handle transient failures in HTTP requests. It uses configurable retry
+    strategies and backoff algorithms to improve request reliability while
+    preventing server overload and thundering herd problems.
+
+    The middleware operates by intercepting failed requests and evaluating
+    whether they should be retried based on the configured policy. It
+    supports method-based filtering, status code evaluation, exception
+    analysis, and server-provided retry timing hints.
+
+    Features:
+    * Configurable retry policies (attempts, methods, status codes)
+    * Exponential backoff with jitter to prevent synchronized retries
+    * Retry-After header support for server-guided timing
+    * Exception-based retry decisions for network failures
+    * Comprehensive metrics collection and structured logging
+    * Thread-safe operation for concurrent request handling
+
+    Safety:
+    * Only retries idempotent methods by default (GET, HEAD, OPTIONS)
+    * Respects maximum retry limits to prevent infinite loops
+    * Uses jitter to distribute retry attempts over time
+    * Integrates with circuit breaker patterns via telemetry
+
+    Usage:
+        Basic usage with ReClient::
+
+            >>> from rehttpx.retry import RetryConfig, RetryMiddleware
+            >>>
+            >>> config = RetryConfig(max_retries=3, backoff_factor=0.5)
+            >>> middleware = RetryMiddleware(config)
+            >>>
+            >>> # Used automatically by ReClient when retry config is provided
+            >>> async with ReClient(retry=config) as client:
+            ...     response = await client.get("https://api.example.com")
+
+        Manual middleware chain integration::
+
+            >>> from rehttpx.middleware import MiddlewareChain
+            >>>
+            >>> chain = MiddlewareChain()
+            >>> await chain.use(RetryMiddleware(config))
+            >>>
+            >>> async with ReClient(middleware=chain) as client:
+            ...     response = await client.get("https://api.example.com")
     """
 
     def __init__(self, retry: RetryConfig | RetryStrategy):

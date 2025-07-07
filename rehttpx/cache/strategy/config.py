@@ -5,12 +5,18 @@ from typing import List
 @dataclass
 class CacheStrategyConfig:
     """
-    Configuration for cache strategy policies (separated from CacheConfig).
+    Runtime tuning knobs for :class:`DefaultCacheStrategy`.
 
-    Attributes:
-        default_ttl: Default time-to-live in seconds for cached responses
-        excluded_paths: List of path patterns that should not be cached
-        cache_non_success_responses: Whether to cache non-success (non-2xx) responses
+    Parameters
+    ----------
+    default_ttl : int, default ``300``
+        Fallback TTL in seconds when no explicit header-driven value exists.
+    cachable_methods : list[str], default ``["GET", "HEAD"]``
+        HTTP methods considered cacheable.
+    excluded_paths : list[str]
+        Regex patterns; matching URLs bypass the cache entirely.
+    cache_non_success_responses : bool, default ``False``
+        Whether to store responses with non-2xx status codes.
     """
 
     default_ttl: int = 300

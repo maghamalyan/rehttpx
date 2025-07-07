@@ -1,9 +1,16 @@
 """
-Exception class hierarchy for the rehttpx library.
+Rehttpx exception classes with enhanced context and retry logic.
 
-This module defines the exception types used throughout the library, mirroring
-the structure of httpx's exceptions to ensure compatibility while adding
-rehttpx-specific features and error types.
+This module defines the complete exception hierarchy used throughout Rehttpx,
+maintaining compatibility with httpx while adding production-ready features:
+
+* **Rich context**: Every exception carries request, response, and cause info
+* **Retry detection**: Built-in ``is_retryable()`` logic for resilient clients
+* **Status mapping**: Specific exception types for each HTTP status code
+* **Middleware integration**: Custom errors for caching, rate limiting, etc.
+
+The hierarchy mirrors httpx's structure while extending it with Rehttpx-specific
+functionality. All exceptions inherit from :class:`HTTPError` as the base class.
 """
 
 from __future__ import annotations

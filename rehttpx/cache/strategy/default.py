@@ -1,9 +1,22 @@
 """
-Default implementation of the cache strategy protocol.
+Default cache strategy implementation.
 
-This module provides a simple, efficient caching strategy that follows basic
-HTTP caching principles without the full complexity of RFC 7234 header parsing.
-It implements the CacheStrategy protocol with simplified caching rules.
+Provides conservative caching decisions suitable for most API workloads.
+It purposefully avoids the heavy lifting of parsing *all* HTTP caching
+headers in favour of a few simple rules configured via
+:class:`rehttpx.cache.strategy.config.CacheStrategyConfig`.
+
+Quick start
+-----------
+>>> from rehttpx.cache.strategy import DefaultCacheStrategy
+>>> strategy = DefaultCacheStrategy()
+>>> ttl = strategy.get_cache_ttl(None)
+
+Integration with client::
+
+    >>> from rehttpx import ReClient
+    >>> from rehttpx.cache import CacheConfig
+    >>> client = ReClient(cache=CacheConfig(strategy=strategy))
 """
 
 import re
@@ -22,14 +35,19 @@ logger = get_logger(__name__)
 
 
 class DefaultCacheStrategy(CacheStrategy):
-    """Default implementation of CacheStrategy with simplified caching rules.
+    """Simplified caching ruleset.
 
-    This strategy implements a simplified caching policy that follows basic HTTP
-    caching principles without the full complexity of RFC 7234 header parsing.
-    It makes conservative decisions about cacheability and uses configured TTL
-    values rather than parsing cache control headers.
+    Decision matrix (in order):
+    1. HTTP method must be in ``config.cachable_methods`` (default *GET*, *HEAD*).
+    2. URL must *not* match any ``config.excluded_paths`` regex.
+    3. If a response is present:
+       • Status 304 → never cached.
+       • 2xx/404 cached by default, others only if ``config.cache_non_success_responses``.
 
-    Attributes:
+    Parameters
+    ----------
+    config : CacheStrategyConfig | None
+        Optional overrides for defaults.  Patterns are compiled once on init.
     """
 
     def __init__(
@@ -128,16 +146,10 @@ class DefaultCacheStrategy(CacheStrategy):
         return True
 
     def get_cache_ttl(self, response: Optional["Response"]) -> int:
-        """Calculate the time-to-live for a response.
+        """Return a constant TTL (``config.default_ttl``).
 
-        This simplified implementation always uses the configured default TTL
-        rather than parsing cache control headers.
-
-        Args:
-            response: The HTTP response
-
-        Returns:
-            TTL in seconds (default_ttl)
+        The strategy purposefully skips `Cache-Control` header parsing to stay
+        lightweight.  For sophisticated policies plug in a custom strategy.
         """
         # Always use the default TTL since we don't parse cache headers
         logger.debug(
@@ -149,17 +161,6 @@ class DefaultCacheStrategy(CacheStrategy):
     def should_revalidate(
         self, request: "Request", cached_response: "Response"
     ) -> bool:
-        """Determine if a cached response needs revalidation.
-
-        This simplified implementation always returns False, indicating
-        that cached responses can be used without revalidation.
-
-        Args:
-            request: The current request
-            cached_response: The cached response
-
-        Returns:
-            Always False (no revalidation needed)
-        """
+        """This default strategy never revalidates (returns ``False``)."""
         # Simplified implementation - no revalidation
         return False

@@ -1,3 +1,31 @@
+"""Middleware chain execution and management.
+
+This module provides the :class:`MiddlewareChain` class, which manages the
+execution of middleware components in a configurable sequence. The chain
+handles both callable and lifecycle middleware, ensuring proper initialization
+and cleanup of resources.
+
+Execution Model
+---------------
+Middleware executes in a nested call pattern where each middleware:
+
+1. Receives the request context and a ``call_next`` function
+2. Can modify the context before calling ``call_next``
+3. Calls ``call_next`` to continue the chain
+4. Can modify the context after ``call_next`` returns
+5. Returns the final context
+
+This pattern enables middleware to wrap the entire request lifecycle,
+implementing cross-cutting concerns like logging, timing, authentication,
+caching, and error handling.
+
+Example execution flow::
+
+    Request → Middleware A → Middleware B → HTTP Client → Response
+              ↓ pre-process   ↓ pre-process   ↓ actual request
+              ↑ post-process  ↑ post-process  ↑ actual response
+"""
+
 from typing import Optional, List, Union, cast, Callable, Awaitable
 from rehttpx.logging import get_logger
 from .interface import Middleware, LifecycleMiddleware
@@ -7,6 +35,57 @@ logger = get_logger(__name__)
 
 
 class MiddlewareChain:
+    """Manages and executes middleware components in a configurable sequence.
+
+    The MiddlewareChain orchestrates the execution of middleware components,
+    handling both simple callable middleware and lifecycle-aware middleware
+    with proper initialization and cleanup.
+
+    Features:
+    * Dynamic middleware composition with ``use()``, ``insert()``, ``remove()``
+    * Automatic lifecycle management for stateful middleware
+    * Execution order control and chain manipulation
+    * Comprehensive logging and error handling
+
+    Usage:
+        Basic chain setup::
+
+            >>> chain = MiddlewareChain()
+            >>> await chain.use(logging_middleware)
+            >>> await chain.use(auth_middleware)
+            >>>
+            >>> # Use with ReClient
+            >>> async with ReClient(middleware=chain) as client:
+            ...     response = await client.get("https://api.example.com")
+            >>>
+        Advanced chain manipulation::
+
+            >>> # Insert middleware at specific position
+            >>> await chain.insert(0, timing_middleware)  # First in chain
+            >>>
+            >>> # Remove middleware
+            >>> await chain.remove(auth_middleware)
+            >>>
+            >>> # Clear and rebuild
+            >>> await chain.clear()
+            >>> await chain.use(new_middleware)
+            >>>
+        Lifecycle middleware::
+
+            >>> class DatabaseMiddleware:
+            ...     async def initialize(self, config=None):
+            ...         self.db = await connect_database()
+            ...
+            ...     async def __call__(self, context, call_next):
+            ...         context.custom_data["db"] = self.db
+            ...         return await call_next(context)
+            ...
+            ...     async def shutdown(self):
+            ...         await self.db.close()
+            >>>
+            >>> await chain.use(DatabaseMiddleware())  # Auto-initialized
+    """
+
     def __init__(self, middleware: Optional[List[Middleware]] = None):
         """Initialize the middleware chain.
 

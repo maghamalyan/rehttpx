@@ -124,13 +124,13 @@ class RedisCacheBackendConfig:
 
         Using a custom connection configuration:
         ```python
-        from pydantic import SecretStr
+        from rehttpx.util.secret import Secret
 
         connection_config = RedisConnectionConfig(
             host="redis.example.com",
             port=6379,
             db=2,
-            password=SecretStr("password123"),
+            password=Secret("password123"),
         )
 
         redis_config = RedisCacheBackendConfig(

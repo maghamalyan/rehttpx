@@ -1,3 +1,24 @@
+"""Request context for middleware state management.
+
+This module provides the :class:`RequestContext` class, which serves as the
+primary state container that flows through the middleware pipeline. It carries
+all request-related information, timing data, custom middleware state, and
+the eventual response or error.
+
+The context enables middleware components to:
+* Share data with other middleware in the chain
+* Track request timing and metrics
+* Access the original request and final response
+* Handle errors consistently across the pipeline
+
+Design Principles
+-----------------
+* **Immutable request**: The original request is preserved unchanged
+* **Mutable state**: Custom data and metrics can be modified by middleware
+* **Single source of truth**: All request state flows through one object
+* **Type safety**: Full typing support for all context fields
+"""
+
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional, TYPE_CHECKING

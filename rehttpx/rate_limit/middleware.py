@@ -1,22 +1,22 @@
 """
-Rate limiting middleware using the LifecycleMiddleware protocol.
+Rate limiting middleware for HTTP request control.
 
-This module provides a middleware component that implements client-side rate
-limiting using the token bucket algorithm. Rate limiting helps prevent
-overwhelming target services with too many requests and can be used to
-comply with API rate limits.
+This module provides the :class:`RateLimitMiddleware` component that implements
+client-side rate limiting using the token bucket algorithm. The middleware
+integrates seamlessly with the Rehttpx middleware pipeline to control request
+frequency and prevent overwhelming target services.
 
-Key features:
-- Configurable requests per second with burst capacity
-- Different scoping options (per client or per host)
-- Shared rate limiting state across client instances
-- Automatic handling of rate limit errors
-- Integration with metrics collection
-- Safe concurrency handling
+Key Features:
+* Token bucket algorithm with configurable burst capacity
+* Per-client or per-host rate limiting scopes
+* Automatic waiting or immediate failure on limit exceeded
+* Comprehensive metrics and logging integration
+* Thread-safe concurrent request handling
 
-Rate limiting can be applied at different levels of granularity through
-the scope setting, allowing either global limits per client or more refined
-limits per target host.
+The middleware operates by intercepting requests before they reach the HTTP
+transport layer, consuming tokens from rate limiting buckets, and either
+allowing the request to proceed or handling rate limit violations according
+to the configured behavior.
 """
 
 from typing import Awaitable, Callable
@@ -36,11 +36,44 @@ logger = get_logger(__name__)
 
 
 class RateLimitMiddleware(CallableMiddleware):
-    """Callable middleware for client-side rate limiting.
+    """Middleware component for client-side rate limiting.
 
-    This middleware implements the LifecycleMiddleware protocol to provide
-    client-side rate limiting using the token bucket algorithm. It supports
-    global limiting per client as well as per-host limiting for finer control.
+    This middleware implements token bucket rate limiting to control the
+    frequency of HTTP requests. It supports both global rate limiting
+    (per client instance) and per-host rate limiting for fine-grained control.
+
+    The middleware integrates with Rehttpx's telemetry system to provide
+    comprehensive metrics on rate limiting behavior, including request counts,
+    limit violations, and wait times.
+
+    Features:
+    * Configurable token bucket parameters (rate, burst capacity)
+    * Flexible scoping (client-wide or per-destination-host)
+    * Configurable behavior on limit exceeded (wait or fail)
+    * Automatic metrics collection and structured logging
+    * Thread-safe operation for concurrent requests
+
+    Usage:
+        Basic usage with ReClient::
+
+            >>> from rehttpx.rate_limit import RateLimitConfig, RateLimitMiddleware
+            >>>
+            >>> config = RateLimitConfig(calls_per_second=10.0, max_burst=20)
+            >>> middleware = RateLimitMiddleware(config)
+            >>>
+            >>> # Used automatically by ReClient when rate_limit config is provided
+            >>> async with ReClient(rate_limit=config) as client:
+            ...     response = await client.get("https://api.example.com")
+
+        Manual middleware chain integration::
+
+            >>> from rehttpx.middleware import MiddlewareChain
+            >>>
+            >>> chain = MiddlewareChain()
+            >>> await chain.use(RateLimitMiddleware(config))
+            >>>
+            >>> async with ReClient(middleware=chain) as client:
+            ...     response = await client.get("https://api.example.com")
     """
 
     def __init__(

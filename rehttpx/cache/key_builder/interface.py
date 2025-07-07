@@ -1,8 +1,16 @@
 """
 Protocol definition for cache key builders.
 
-This module defines the protocol interface that all cache key builders must implement.
-Key builders are responsible for generating a unique key for caching based on a request.
+A *key builder* transforms an outgoing :class:`rehttpx.request.Request` into
+a deterministic string used as the lookup key for the cache backend.  Custom
+builders allow advanced cache partitioning (e.g., header-aware keys) or URL
+normalization rules.
+
+Example
+-------
+>>> from rehttpx.cache.key_builder import DefaultCacheKeyBuilder, KeyBuilderConfig
+>>> builder = DefaultCacheKeyBuilder(KeyBuilderConfig(include_headers=True))
+>>> key = builder(request)  # request is a rehttpx.request.Request instance
 """
 
 from typing import Protocol, runtime_checkable, TYPE_CHECKING
@@ -13,7 +21,11 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class CacheKeyBuilder(Protocol):
-    """Protocol defining the interface for cache key builders.
+    """Callable contract for cache key generation.
+
+    Implementations *must* be **pure** functions of the input request—i.e.
+    repeated calls with the same request yield identical keys, and they must
+    not mutate the request.
 
     Cache key builders generate unique keys for caching HTTP responses based on
     request properties. They determine which aspects of the request (method, URL,
