@@ -83,6 +83,18 @@ from .cache import CacheBackend, CacheMiddleware
 # Core client
 from .client import ReClient
 
+# API functions
+from .client import (
+    delete,
+    get,
+    head,
+    options,
+    patch,
+    post,
+    put,
+    request,
+)
+
 
 __version__ = "0.1.0"
 
@@ -92,6 +104,15 @@ __all__ = [
     "Response",
     "Request",
     "__version__",
+    # API functions
+    "delete",
+    "get",
+    "head",
+    "options",
+    "patch",
+    "post",
+    "put",
+    "request",
     # Config
     "RetryConfig",
     "RateLimitConfig",

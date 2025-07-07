@@ -6,5 +6,26 @@ and middleware support.
 """
 
 from .client import ReClient
+from .api import (
+    delete,
+    get,
+    head,
+    options,
+    patch,
+    post,
+    put,
+    request,
+)
 
-__all__ = ["ReClient"]
+__all__ = [
+    "ReClient",
+    # API functions
+    "delete",
+    "get",
+    "head",
+    "options",
+    "patch",
+    "post",
+    "put",
+    "request",
+]
