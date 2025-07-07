@@ -124,7 +124,10 @@ class RetryConfig:
                 f"max_retries must be non-negative, got {self.max_retries}"
             )
         # Standardize method names to uppercase
-        self.retry_methods = [method.upper() for method in self.retry_methods]
+        if isinstance(self.retry_methods, str) and self.retry_methods.lower() == "all":
+            self.retry_methods = "all"  # Keep as string literal
+        else:
+            self.retry_methods = [method.upper() for method in self.retry_methods]
 
     def get_backoff(self) -> BackOff:
         if isinstance(self.backoff, BackOff):

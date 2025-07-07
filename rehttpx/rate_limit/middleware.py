@@ -21,6 +21,7 @@ to the configured behavior.
 
 from typing import Awaitable, Callable
 
+from .. import TokenBucketError
 from ..middleware.interface import CallableMiddleware
 from ..middleware.context import RequestContext
 from .config import RateLimitConfig
@@ -109,11 +110,25 @@ class RateLimitMiddleware(CallableMiddleware):
         rate_limit_requests_counter.add(1)
 
         # Try to consume a token
-        wait_time = await self.limiter.consume(
-            scope,
-            tokens=1,
-            raise_on_limit=self.raise_on_limit,
-        )
+        try:
+            wait_time = await self.limiter.consume(
+                scope,
+                tokens=1,
+                raise_on_limit=self.raise_on_limit,
+            )
+        except TokenBucketError as e:
+            # Log rate limit exceeded events
+            logger.warning(
+                "Rate limit exceeded",
+                extra={
+                    "event": "rate_limit_exceeded",
+                    "request_id": str(context.request.id),
+                    "url": str(context.request.url),
+                    "bucket": self.limiter.get_name(scope),
+                    "error": str(e),
+                },
+            )
+            raise
 
         # If we had to wait, record it in metrics
         if wait_time > 0:

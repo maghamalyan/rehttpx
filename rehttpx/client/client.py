@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import ssl
 import typing
+import uuid
 from contextlib import asynccontextmanager
 from typing import TypedDict
 
@@ -191,6 +192,8 @@ class ReClient:
     described above.
     """
 
+    id: uuid.UUID
+
     def __init__(
         self,
         *,
@@ -223,7 +226,22 @@ class ReClient:
         self.retry = retry
         self.cache = cache
         self.rate_limit = rate_limit
-        self.middleware = middleware[:] if middleware is not None else []
+        self.middleware: typing.Sequence[Middleware] = (
+            middleware[:] if middleware is not None else []
+        )
+        self.parent = parent
+        if parent is not None:
+            self.id = parent.id
+        else:
+            self.id = uuid.uuid4()
+
+        # verify there are no cycles in the parent chain
+        if parent is not None:
+            cycle: ReClient | None = parent
+            while cycle is not None:
+                if cycle is self:
+                    raise ValueError("Parent chain contains a cycle")
+                cycle = cycle.parent
 
         # Store originally specified parameters
         self._specified_params: ClientParams = {
@@ -368,6 +386,8 @@ class ReClient:
         """Override attribute access to handle dynamically assigned ReClient instances as descriptors."""
         # Get the attribute normally first
         attr = super().__getattribute__(name)
+        if name == "parent":
+            return attr
 
         # If it's a ReClient instance and not one of our core attributes, treat it as a descriptor
         if (
@@ -567,7 +587,7 @@ class ReClient:
         middleware: list[Middleware] = []
         parent = self.parent
         while parent is not None:
-            middleware = parent.middleware[:] + middleware
+            middleware = list(parent.middleware[:]) + list(middleware)
             parent = parent.parent
         middleware.extend(self.middleware)
 

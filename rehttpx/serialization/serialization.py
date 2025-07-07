@@ -72,7 +72,8 @@ def serialize(obj: Any) -> dict[str, Any]:
     not installed, dataclass serialization still works, and vice versa.
 
     Supported Types:
-    * **Dataclasses** - Uses dataclasses.asdict() for field extraction
+    * **Dataclasses with dataclasses-json** - Uses obj.to_dict() for enhanced nested serialization
+    * **Standard dataclasses** - Uses dataclasses.asdict() for field extraction
     * **Pydantic models** - Uses model.model_dump(mode="json") for serialization
     * **JSON-serializable objects** - Direct conversion for basic types
 
@@ -114,7 +115,26 @@ def serialize(obj: Any) -> dict[str, Any]:
             >>> serialize(product)
             {'name': 'Laptop', 'price': 999.99}
     """
-    # Try dataclass
+    # Try dataclass with dataclasses-json support (handles nested better)
+    try:
+        from dataclasses import is_dataclass
+
+        if is_dataclass(obj):
+            # Check if it has dataclasses-json support
+            if hasattr(obj, "to_dict"):
+                result = obj.to_dict()
+                logger.debug(
+                    "Serialized dataclass with dataclasses-json",
+                    extra={
+                        "event": "serialize_dataclass_json",
+                        "type": obj.__class__.__name__,
+                    },
+                )
+                return result
+    except ImportError:
+        pass
+
+    # Fallback to standard dataclass serialization
     try:
         from dataclasses import asdict, is_dataclass
 
@@ -171,7 +191,8 @@ def deserialize(data: dict[str, Any], model: Type[ModelType]) -> ModelType:
     clear error messages for unsupported operations or invalid data.
 
     Supported Types:
-    * **Dataclasses** - Direct instantiation with keyword arguments
+    * **Dataclasses with dataclasses-json** - Uses model.from_dict() for enhanced nested deserialization
+    * **Standard dataclasses** - Direct instantiation with keyword arguments
     * **Pydantic models** - Uses model.model_validate() with full validation
 
     Args:
@@ -219,7 +240,26 @@ def deserialize(data: dict[str, Any], model: Type[ModelType]) -> ModelType:
     if model is None:
         raise DeserializationError("No model provided")
 
-    # Try dataclass
+    # Try dataclass with dataclasses-json support (handles nested better)
+    try:
+        from dataclasses import is_dataclass
+
+        if is_dataclass(model):
+            # Check if it has dataclasses-json support
+            if hasattr(model, "from_dict"):
+                result = model.from_dict(data)
+                logger.debug(
+                    "Deserialized to dataclass with dataclasses-json",
+                    extra={
+                        "event": "deserialize_dataclass_json",
+                        "type": model.__name__,
+                    },
+                )
+                return result  # type: ignore
+    except ImportError:
+        pass
+
+    # Fallback to standard dataclass deserialization
     try:
         from dataclasses import is_dataclass
 

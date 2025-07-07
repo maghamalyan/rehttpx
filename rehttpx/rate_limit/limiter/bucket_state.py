@@ -9,8 +9,7 @@ class TokenBucketState:
 
     def refill(self, rate: float, max_tokens: int):
         now = time.monotonic()
-        elapsed = (now - self.last_refill) / 1000
-        print(f"Elapsed time: {elapsed} seconds")
+        elapsed = now - self.last_refill
         if elapsed > 0:
             new_tokens = elapsed * rate
             self.tokens = min(float(max_tokens), self.tokens + float(new_tokens))
