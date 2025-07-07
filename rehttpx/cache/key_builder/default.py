@@ -12,6 +12,9 @@ from typing import List, Optional, TYPE_CHECKING
 
 from .interface import CacheKeyBuilder
 from .config import KeyBuilderConfig
+from rehttpx.logging import get_logger
+
+logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from rehttpx.request import Request
@@ -118,4 +121,15 @@ class DefaultCacheKeyBuilder(CacheKeyBuilder):
 
         # Join parts and create hash
         key_str = ":".join(key_parts)
-        return hashlib.md5(key_str.encode("utf-8")).hexdigest()
+        key_hash = hashlib.md5(key_str.encode("utf-8")).hexdigest()
+
+        logger.debug(
+            "Cache key generated",
+            extra={
+                "event": "cache_key_generated",
+                "hash": key_hash,
+                "method": request.method,
+            },
+        )
+
+        return key_hash

@@ -1,6 +1,11 @@
 from typing import Any, Type, TypeVar
 
+from rehttpx.logging import get_logger
+
 ModelType = TypeVar("ModelType")
+
+# module logger
+logger = get_logger(__name__)
 
 
 class DeserializationError(Exception):
@@ -20,7 +25,15 @@ def serialize(obj: Any) -> dict[str, Any]:
         from dataclasses import asdict, is_dataclass
 
         if is_dataclass(obj):
-            return asdict(obj)  # type: ignore
+            result = asdict(obj)  # type: ignore
+            logger.debug(
+                "Serialized dataclass",
+                extra={
+                    "event": "serialize_dataclass",
+                    "type": obj.__class__.__name__,
+                },
+            )
+            return result
     except ImportError:
         pass
 
@@ -30,11 +43,26 @@ def serialize(obj: Any) -> dict[str, Any]:
         import pydantic
 
         if isinstance(obj, pydantic.BaseModel):
-            return obj.model_dump(mode="json")
+            result = obj.model_dump(mode="json")
+            logger.debug(
+                "Serialized pydantic model",
+                extra={
+                    "event": "serialize_pydantic",
+                    "type": obj.__class__.__name__,
+                },
+            )
+            return result
     except ImportError:
         pass
 
     # Fallback: try generic JSON serialization
+    logger.error(
+        "Unsupported model type for serialization",
+        extra={
+            "event": "serialize_error",
+            "type": str(type(obj)),
+        },
+    )
     raise SerializationError("Unsupported model type: " + str(type(obj)))
 
 
@@ -53,7 +81,15 @@ def deserialize(data: dict[str, Any], model: Type[ModelType]) -> ModelType:
         from dataclasses import is_dataclass
 
         if is_dataclass(model):
-            return model(**data)  # type: ignore
+            result = model(**data)
+            logger.debug(
+                "Deserialized to dataclass",
+                extra={
+                    "event": "deserialize_dataclass",
+                    "type": model.__name__,
+                },
+            )
+            return result  # type: ignore
     except ImportError:
         pass
 
@@ -62,8 +98,23 @@ def deserialize(data: dict[str, Any], model: Type[ModelType]) -> ModelType:
         import pydantic
 
         if issubclass(model, pydantic.BaseModel):
-            return model.model_validate(data)  # type: ignore
+            result = model.model_validate(data)
+            logger.debug(
+                "Deserialized to pydantic model",
+                extra={
+                    "event": "deserialize_pydantic",
+                    "type": model.__name__,
+                },
+            )
+            return result  # type: ignore
     except ImportError:
         pass
 
+    logger.error(
+        "Unable to deserialize",
+        extra={
+            "event": "deserialize_error",
+            "type": str(model),
+        },
+    )
     raise DeserializationError("Unable to deserialize to " + str(model))

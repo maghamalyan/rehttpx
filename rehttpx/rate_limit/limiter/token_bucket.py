@@ -6,6 +6,7 @@ from ...errors.exceptions import TokenBucketError
 from .interface import RateLimiter
 from ...state.manager import StateScope, ScopedState
 from .config import TokenBucketConfig
+from rehttpx.logging import get_logger
 
 
 class TokenBucketLimiter(RateLimiter):
@@ -22,6 +23,9 @@ class TokenBucketLimiter(RateLimiter):
     """
 
     state: ScopedState[TokenBucketState]
+
+    # module logger
+    logger = get_logger(__name__)
 
     def __init__(self, config: TokenBucketConfig):
         self.state = config.state
@@ -42,8 +46,16 @@ class TokenBucketLimiter(RateLimiter):
                 f"Requested tokens ({tokens}) exceed maximum ({self.max_tokens})"
             )
 
-        # Print the debug info for the request
-        print(f"Trying to consume {tokens} tokens with raise_on_limit={raise_on_limit}")
+        # Structured debug for attempt
+        self.logger.debug(
+            "Attempting token consumption",
+            extra={
+                "event": "token_consume_attempt",
+                "tokens": tokens,
+                "raise_on_limit": raise_on_limit,
+                "scope": str(scope),
+            },
+        )
 
         await self.state.ensure_scope(scope, self.state_factory)
         # Attempt to consume tokens within the lock provided by state.get
@@ -52,26 +64,52 @@ class TokenBucketLimiter(RateLimiter):
             state.refill(self.rate, self.max_tokens)
 
             # After refill
-            print(
-                f"After refill: tokens={state.tokens}, last_refill={state.last_refill}"
+            self.logger.debug(
+                "Bucket refilled",
+                extra={
+                    "event": "bucket_refill",
+                    "tokens": state.tokens,
+                    "last_refill": state.last_refill,
+                },
             )
 
             # Check if we have enough tokens
             if state.tokens >= tokens:
                 state.tokens -= tokens
-                print(f"Consumed {tokens} tokens, {state.tokens} remaining")
+                self.logger.debug(
+                    "Tokens consumed",
+                    extra={
+                        "event": "tokens_consumed",
+                        "consumed": tokens,
+                        "remaining": state.tokens,
+                        "scope": str(scope),
+                    },
+                )
                 return 0.0  # Consumed immediately, no wait needed
 
             # Not enough tokens, calculate wait time
             additional_tokens_needed = tokens - state.tokens
             wait_time = additional_tokens_needed / self.rate
-            print(
-                f"Not enough tokens: need {additional_tokens_needed} more, wait_time={wait_time}"
+            self.logger.debug(
+                "Insufficient tokens",
+                extra={
+                    "event": "insufficient_tokens",
+                    "needed": additional_tokens_needed,
+                    "wait_time": wait_time,
+                    "scope": str(scope),
+                },
             )
 
             # If raise_on_limit is True, raise an exception instead of waiting
             if raise_on_limit:
-                print(f"Raising TokenBucketError with wait_time={wait_time}")
+                self.logger.debug(
+                    "Raising TokenBucketError",
+                    extra={
+                        "event": "token_bucket_error",
+                        "wait_time": wait_time,
+                        "scope": str(scope),
+                    },
+                )
                 raise TokenBucketError(
                     message="Token bucket rate limit exceeded",
                     wait_time=wait_time,
@@ -82,13 +120,30 @@ class TokenBucketLimiter(RateLimiter):
 
             # Consume remaining tokens (effectively setting to 0) before waiting
             state.tokens = 0.0
-            print(f"Set tokens to 0.0 before waiting {wait_time} seconds")
+            self.logger.debug(
+                "Tokens depleted, entering wait",
+                extra={
+                    "event": "tokens_depleted",
+                    "wait_time": wait_time,
+                    "scope": str(scope),
+                },
+            )
             # The lock is released here
 
         # Wait outside the lock
-        print(f"Sleeping for {wait_time} seconds")
+        self.logger.debug(
+            "Sleeping to replenish tokens",
+            extra={
+                "event": "sleep",
+                "wait_time": wait_time,
+                "scope": str(scope),
+            },
+        )
         await asyncio.sleep(wait_time)
-        print("Woke up after waiting")
+        self.logger.debug(
+            "Woke up after waiting",
+            extra={"event": "wake", "scope": str(scope)},
+        )
 
         # After waiting, re-acquire lock and attempt to consume again
         # This ensures atomicity after the wait

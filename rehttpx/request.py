@@ -17,6 +17,7 @@ from httpx._types import (
     SyncByteStream,
 )
 
+from .logging import set_request_id
 from .retry.config import RetryConfig
 from .cache.config import CacheConfig
 from .rate_limit.config import RateLimitConfig
@@ -79,6 +80,11 @@ class Request(httpx.Request):
             extensions=extensions,
         )
         self.id = uuid.uuid4()
+
+        # Store the ID in the logging context so all subsequent log records
+        # during processing of this request are automatically correlated.
+        set_request_id(self.id)
+
         self.retry = retry
         self.cache = cache
         self.rate_limit = rate_limit

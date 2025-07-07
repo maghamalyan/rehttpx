@@ -2,13 +2,14 @@
 Module for parsing HTTP Retry-After headers.
 """
 
-import logging
-from datetime import datetime, timezone
+import datetime
+from datetime import timezone
 from email.utils import parsedate_to_datetime
 from typing import Optional
+from rehttpx.logging import get_logger
 
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 
 class RetryAfterHeaderParser:
@@ -38,11 +39,19 @@ class RetryAfterHeaderParser:
             delay_seconds = float(header_value)
             if delay_seconds < 0:
                 logger.warning(
-                    f"Invalid Retry-After header (negative delay): {header_value}"
+                    "Invalid Retry-After header (negative delay)",
+                    extra={
+                        "event": "retry_after_invalid_negative",
+                        "header_value": header_value,
+                    },
                 )
                 return None
             logger.debug(
-                f"Parsed Retry-After header (delay-seconds): {delay_seconds:.2f}s"
+                "Parsed Retry-After delay-seconds",
+                extra={
+                    "event": "retry_after_seconds",
+                    "delay_seconds": delay_seconds,
+                },
             )
             return delay_seconds
         except ValueError:
@@ -61,19 +70,29 @@ class RetryAfterHeaderParser:
                 retry_after_dt = retry_after_dt.replace(tzinfo=timezone.utc)
 
             # Calculate the delay from now (UTC)
-            now_utc = datetime.now(timezone.utc)
+            now_utc = datetime.datetime.now(timezone.utc)
             delay_timedelta = retry_after_dt - now_utc
 
             if delay_timedelta.total_seconds() <= 0:
                 # Date is in the past, do not retry based on this header
                 logger.debug(
-                    f"Retry-After date ({header_value} -> {retry_after_dt}) is in the past. Ignoring."
+                    "Retry-After date in the past",
+                    extra={
+                        "event": "retry_after_past",
+                        "header_value": header_value,
+                        "parsed_date": retry_after_dt.isoformat(),
+                    },
                 )
                 return None
 
             delay_seconds = delay_timedelta.total_seconds()
             logger.debug(
-                f"Parsed Retry-After header (HTTP-date): {header_value} -> {delay_seconds:.2f}s delay"
+                "Parsed Retry-After HTTP-date",
+                extra={
+                    "event": "retry_after_date",
+                    "header_value": header_value,
+                    "delay_seconds": delay_seconds,
+                },
             )
             return delay_seconds
 
@@ -81,6 +100,11 @@ class RetryAfterHeaderParser:
             # ValueError can be raised by parsedate_to_datetime for invalid formats
             # TypeError can occur if the input is fundamentally wrong
             logger.warning(
-                f"Could not parse Retry-After header value as integer or date: {header_value}. Error: {e}"
+                "Failed to parse Retry-After header",
+                extra={
+                    "event": "retry_after_parse_error",
+                    "header_value": header_value,
+                    "error": str(e),
+                },
             )
             return None

@@ -9,13 +9,13 @@ for single-process applications or when simplicity is preferred over distributed
 
 import asyncio
 import time
-import logging
 from typing import Dict, Optional, Tuple
 
 from .config import MemoryCacheBackendConfig
 from .interface import CacheBackend
+from rehttpx.logging import get_logger
 
-logger = logging.getLogger("rehttpx.cache")
+logger = get_logger(__name__)
 
 
 class MemoryCacheBackend(CacheBackend):
@@ -73,6 +73,10 @@ class MemoryCacheBackend(CacheBackend):
         """
         async with self._lock:
             if key not in self._cache:
+                logger.debug(
+                    "Cache miss",
+                    extra={"event": "cache_miss", "key": key},
+                )
                 return None
 
             value, expiry = self._cache[key]
@@ -81,8 +85,16 @@ class MemoryCacheBackend(CacheBackend):
             if expiry < time.time():
                 # Remove expired item
                 del self._cache[key]
+                logger.debug(
+                    "Cache expired",
+                    extra={"event": "cache_expired", "key": key},
+                )
                 return None
 
+            logger.debug(
+                "Cache hit",
+                extra={"event": "cache_hit", "key": key},
+            )
             return value
 
     async def set(self, key: str, value: bytes, ttl: Optional[int] = None) -> None:
@@ -108,6 +120,10 @@ class MemoryCacheBackend(CacheBackend):
                 # If the key exists, just delete it
                 if key in self._cache:
                     del self._cache[key]
+                logger.debug(
+                    "Cache set skipped due to non-positive TTL",
+                    extra={"event": "cache_set_skip", "key": key, "ttl": ttl},
+                )
                 # Don't store the item at all
                 return
 
@@ -118,19 +134,23 @@ class MemoryCacheBackend(CacheBackend):
             current_size = len(self._cache)
             is_new_key = key not in self._cache
 
-            if (
-                is_new_key
-                and self._config.max_size > 0
-                and current_size >= self._config.max_size
-            ):
+            if is_new_key and 0 < self._config.max_size <= current_size:
                 # Simple strategy: remove the first item found by iteration
                 # (Dictionary order is insertion order in Python 3.7+)
                 if self._cache:
                     oldest_key = next(iter(self._cache))
                     del self._cache[oldest_key]
+                    logger.debug(
+                        "Cache eviction (max size reached)",
+                        extra={"event": "cache_evicted", "evicted_key": oldest_key},
+                    )
 
             # Store the value directly (no weak reference)
             self._cache[key] = (value, expiry)
+            logger.debug(
+                "Cache set",
+                extra={"event": "cache_set", "key": key, "ttl": ttl},
+            )
 
     async def delete(self, key: str) -> None:
         """Delete an item from the cache by its key.
@@ -144,6 +164,10 @@ class MemoryCacheBackend(CacheBackend):
         async with self._lock:
             if key in self._cache:
                 del self._cache[key]
+                logger.debug(
+                    "Cache delete",
+                    extra={"event": "cache_delete", "key": key},
+                )
 
     async def clear(self) -> None:
         """Clear all items from the in-memory cache.
@@ -153,6 +177,10 @@ class MemoryCacheBackend(CacheBackend):
         """
         async with self._lock:
             self._cache.clear()
+            logger.debug(
+                "Cache cleared",
+                extra={"event": "cache_cleared", "size": len(self._cache)},
+            )
 
     async def close(self) -> None:
         """Close the cache resources (no-op for in-memory cache).

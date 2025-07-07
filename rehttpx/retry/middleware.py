@@ -21,7 +21,6 @@ to recognize specific status codes or exception types as retryable.
 """
 
 import asyncio
-import logging
 from typing import Awaitable, Callable
 
 from .. import HTTPError
@@ -38,8 +37,9 @@ from rehttpx.telemetry import (
     retry_wait_time_hist,
     retry_error_counter,
 )
+from rehttpx.logging import get_logger
 
-logger = logging.getLogger("rehttpx")
+logger = get_logger(__name__)
 
 
 class RetryMiddleware(CallableMiddleware):
@@ -89,10 +89,23 @@ class RetryMiddleware(CallableMiddleware):
                 return result_context
             except Exception as e:
                 logger.warning(
-                    f"[{request_id}] Error during request processing on attempt {attempt_number}: {e}",
-                    exc_info=False,
+                    "Error during request processing",
+                    extra={
+                        "event": "request_error",
+                        "request_id": str(request_id),
+                        "attempt": attempt_number,
+                        "error": str(e),
+                    },
                 )
-                logger.debug(f"[{request_id}] Full error details:", exc_info=e)
+                logger.debug(
+                    "Full error details",
+                    extra={
+                        "event": "request_error_details",
+                        "request_id": str(request_id),
+                        "attempt": attempt_number,
+                    },
+                    exc_info=e,
+                )
                 should_retry = self._retry.should_retry(
                     attempt_number, e, context.response
                 )
@@ -114,27 +127,32 @@ class RetryMiddleware(CallableMiddleware):
                 retry_delay = self._retry.get_delay(attempt_number, e, context.response)
                 # Record wait time before next retry
                 retry_wait_time_hist.record(retry_delay * 1000)
-                # log_middleware_event(
-                #     request_id,
-                #     "RetryMiddleware",
-                #     "retry_scheduled",
-                #     {
-                #         "attempt_number": attempt_number,
-                #         "url": str(context.request.url),
-                #         "backoff_seconds": retry_delay,
-                #         "status_on_failure": getattr(context.error, "status_code", None)
-                #         if context.error
-                #         else (
-                #             context.response.status_code if context.response else None
-                #         ),
-                #         "error_on_failure": type(context.error).__name__
-                #         if context.error
-                #         else None,
-                #     },
-                # )
-                logger.info(
-                    f"[{request_id}] Waiting {retry_delay:.2f}s before next attempt (overall attempt {attempt_number + 1})."
+                logger.debug(
+                    "Retry scheduled",
+                    extra={
+                        "event": "retry_scheduled",
+                        "request_id": str(request_id),
+                        "attempt": attempt_number,
+                        "next_attempt": attempt_number + 1,
+                        "url": str(context.request.url),
+                        "backoff_seconds": retry_delay,
+                        "status_on_failure": getattr(context.error, "status_code", None)
+                        if context.error
+                        else (
+                            context.response.status_code if context.response else None
+                        ),
+                        "error_on_failure": type(context.error).__name__
+                        if context.error
+                        else None,
+                    },
                 )
                 await asyncio.sleep(retry_delay)
-                logger.debug(f"[{request_id}] Proceeding to next attempt.")
+                logger.debug(
+                    "Proceeding to next attempt",
+                    extra={
+                        "event": "retry_next_attempt",
+                        "request_id": str(request_id),
+                        "attempt": attempt_number + 1,
+                    },
+                )
                 attempt_number += 1

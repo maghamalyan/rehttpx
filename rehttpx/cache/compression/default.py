@@ -6,14 +6,13 @@ zlib for compression and decompression with configurable compression level and
 minimum size threshold.
 """
 
-import logging
 import zlib
 from typing import Optional
-
+from rehttpx.logging import get_logger
 from .interface import CacheCompressionStrategy
 from .config import CacheCompressionConfig
 
-logger = logging.getLogger("rehttpx")
+logger = get_logger(__name__)
 
 
 class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
@@ -46,12 +45,32 @@ class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
         """
         # Skip compression if data is too small
         if len(data) < self.config.min_size:
+            logger.debug(
+                "Compression skipped (below min_size)",
+                extra={
+                    "event": "compress_skip",
+                    "size": len(data),
+                    "min_size": self.config.min_size,
+                },
+            )
             return data
 
         try:
-            return zlib.compress(data, level=self.config.compression_level)
+            compressed = zlib.compress(data, level=self.config.compression_level)
+            logger.debug(
+                "Data compressed",
+                extra={
+                    "event": "compressed",
+                    "orig_size": len(data),
+                    "compressed_size": len(compressed),
+                },
+            )
+            return compressed
         except Exception as e:
-            logger.warning(f"Failed to compress data: {e}")
+            logger.warning(
+                "Failed to compress data",
+                extra={"event": "compress_failed", "error": str(e)},
+            )
             return data
 
     def decompress(self, data: bytes) -> bytes:
@@ -70,9 +89,25 @@ class DefaultCacheCompressionStrategy(CacheCompressionStrategy):
             and data[0:2] in self._ZLIB_SIGNATURES
         ):
             try:
-                return zlib.decompress(data)
+                decompressed = zlib.decompress(data)
+                logger.debug(
+                    "Data decompressed",
+                    extra={
+                        "event": "decompressed",
+                        "compressed_size": len(data),
+                        "decompressed_size": len(decompressed),
+                    },
+                )
+                return decompressed
             except zlib.error as e:
-                logger.warning(f"Failed to decompress data: {e}")
+                logger.warning(
+                    "Failed to decompress data",
+                    extra={"event": "decompress_failed", "error": str(e)},
+                )
 
         # Return original data if not compressed or decompression failed
+        logger.debug(
+            "Decompression skipped (not compressed)",
+            extra={"event": "decompress_skip", "size": len(data)},
+        )
         return data

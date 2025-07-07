@@ -1,10 +1,9 @@
-import logging
 from typing import Optional, List, Union, cast, Callable, Awaitable
-
+from rehttpx.logging import get_logger
 from .interface import Middleware, LifecycleMiddleware
 from .context import RequestContext
 
-logger = logging.getLogger("rehttpx.client")
+logger = get_logger(__name__)
 
 
 class MiddlewareChain:
@@ -42,6 +41,14 @@ class MiddlewareChain:
             await middleware.initialize()
 
         self._middleware.append(middleware)
+        logger.debug(
+            "Middleware added",
+            extra={
+                "event": "middleware_added",
+                "middleware": middleware.__class__.__name__,
+                "position": len(self._middleware) - 1,
+            },
+        )
         return self
 
     async def append(self, middleware: Middleware) -> "MiddlewareChain":
@@ -80,6 +87,14 @@ class MiddlewareChain:
             await middleware.initialize()
 
         self._middleware.insert(index, middleware)
+        logger.debug(
+            "Middleware inserted",
+            extra={
+                "event": "middleware_inserted",
+                "middleware": middleware.__class__.__name__,
+                "position": index,
+            },
+        )
         return self
 
     async def remove(self, middleware: Union[Middleware, int]) -> "MiddlewareChain":
@@ -113,6 +128,17 @@ class MiddlewareChain:
                     await middleware.shutdown()
             except ValueError:
                 raise ValueError("Middleware not found in the chain")
+
+        logger.debug(
+            "Middleware removed",
+            extra={
+                "event": "middleware_removed",
+                "middleware": getattr(
+                    middleware, "__class__", type(middleware)
+                ).__name__,
+                "chain_length": len(self._middleware),
+            },
+        )
 
         return self
 

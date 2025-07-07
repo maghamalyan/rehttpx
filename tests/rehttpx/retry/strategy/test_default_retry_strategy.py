@@ -6,6 +6,7 @@ from rehttpx.errors.exceptions import HTTPError
 class DummyHTTPError(HTTPError):
     def __init__(self, retryable=True):
         self._retryable = retryable
+        super().__init__("Dummy error")
 
     def is_retryable(self):
         return self._retryable

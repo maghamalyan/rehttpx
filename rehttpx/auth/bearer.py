@@ -10,7 +10,11 @@ The implementation follows RFC 6750 for bearer token usage in HTTP requests.
 
 import httpx
 
+from rehttpx.logging import get_logger
 from rehttpx.util.secret import Secret
+
+# module-level logger
+logger = get_logger(__name__)
 
 
 class BearerAuth(httpx.Auth):
@@ -43,5 +47,16 @@ class BearerAuth(httpx.Auth):
         self.token = token
 
     def auth_flow(self, request):
+        # Apply Authorization header
         request.headers["Authorization"] = f"Bearer {self.token.get_secret_value()}"
+
+        logger.debug(
+            "Authorization header injected",
+            extra={
+                "event": "auth_header_set",
+                "scheme": "Bearer",
+                "token_length": len(self.token.get_secret_value()),
+            },
+        )
+
         yield request

@@ -19,7 +19,6 @@ the scope setting, allowing either global limits per client or more refined
 limits per target host.
 """
 
-import logging
 from typing import Awaitable, Callable
 
 from ..middleware.interface import CallableMiddleware
@@ -31,8 +30,9 @@ from rehttpx.telemetry import (
     rate_limit_wait_time_hist,
 )
 from ..state.manager import StateScope
+from rehttpx.logging import get_logger
 
-logger = logging.getLogger("rehttpx")
+logger = get_logger(__name__)
 
 
 class RateLimitMiddleware(CallableMiddleware):
@@ -86,16 +86,16 @@ class RateLimitMiddleware(CallableMiddleware):
         if wait_time > 0:
             wait_ms = wait_time * 1000
 
-            # log_middleware_event(
-            #     context.request.id,
-            #     "RateLimitMiddleware",
-            #     "rate_limit",
-            #     {
-            #         "url": context.request.url,
-            #         "delay": wait_ms,
-            #         "bucket": self.limiter.get_name(scope),
-            #     },
-            # )
+            logger.debug(
+                "Rate limited",
+                extra={
+                    "event": "rate_limited",
+                    "request_id": str(context.request.id),
+                    "url": str(context.request.url),
+                    "delay_ms": wait_ms,
+                    "bucket": self.limiter.get_name(scope),
+                },
+            )
 
             rate_limit_limited_counter.add(1)
             rate_limit_wait_time_hist.record(wait_ms)

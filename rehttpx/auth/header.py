@@ -12,7 +12,10 @@ X-Auth-Token, etc.).
 
 import httpx
 
+from rehttpx.logging import get_logger
 from rehttpx.util.secret import Secret
+
+logger = get_logger(__name__)
 
 
 class APIKeyHeaderAuth(httpx.Auth):
@@ -62,4 +65,14 @@ class APIKeyHeaderAuth(httpx.Auth):
 
     def auth_flow(self, request):
         request.headers[self.header_name] = self.api_key.get_secret_value()
+
+        logger.debug(
+            "API key header injected",
+            extra={
+                "event": "auth_header_set",
+                "header": self.header_name,
+                "key_length": len(self.api_key.get_secret_value()),
+            },
+        )
+
         yield request

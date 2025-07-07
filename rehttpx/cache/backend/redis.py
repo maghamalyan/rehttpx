@@ -14,7 +14,7 @@ The implementation includes:
 - Efficient key scanning for cache clearing operations
 """
 
-import logging
+from rehttpx.logging import get_logger
 from typing import Any, Optional
 import asyncio
 import redis.asyncio as redis
@@ -25,7 +25,7 @@ from redis.backoff import EqualJitterBackoff
 from .config import RedisCacheBackendConfig
 from .interface import CacheBackend
 
-logger = logging.getLogger("rehttpx.cache.redis")
+logger = get_logger(__name__)
 
 
 class RedisCacheBackend(CacheBackend):
@@ -135,7 +135,11 @@ class RedisCacheBackend(CacheBackend):
             self._pool = ConnectionPool(**self._connection_params, **pool_kwargs)  # type: ignore[arg-type]
 
             logger.debug(
-                f"Configured Redis connection pool with max={pool_kwargs['max_connections']} connections"
+                "Redis pool configured",
+                extra={
+                    "event": "redis_pool_configured",
+                    "max_connections": pool_kwargs["max_connections"],
+                },
             )
         except AttributeError as e:
             # Log detailed error for debugging connection issues
@@ -211,17 +215,29 @@ class RedisCacheBackend(CacheBackend):
                     else "client"
                 )
 
-                logger.info(f"Successfully connected to Redis server at {host}:{port}")
+                logger.info(
+                    "Redis connected",
+                    extra={
+                        "event": "redis_connected",
+                        "host": host,
+                        "port": port,
+                    },
+                )
 
             except redis.RedisError as e:
-                # Handle Redis-specific connection errors
+                # This is a candidate for retry
                 self._reconnect_attempts += 1
                 self._last_connect_error = e
                 logger.warning(
-                    f"Failed to connect to Redis (attempt {self._reconnect_attempts}): {e}"
+                    "Redis connection failed",
+                    extra={
+                        "event": "redis_connect_failed",
+                        "attempt": self._reconnect_attempts,
+                        "error": str(e),
+                    },
                 )
 
-                # Clean up
+                # Reset the Redis connection for the next attempt
                 if self._redis is not None:
                     try:
                         await self._redis.aclose()
@@ -230,16 +246,25 @@ class RedisCacheBackend(CacheBackend):
                     finally:
                         self._redis = None
 
-                # If we're at the maximum attempts, give up
-                if self._reconnect_attempts >= self._config.reconnect_attempts > 0:
-                    logger.error(
-                        f"Failed to connect to Redis after {self._reconnect_attempts} attempts. "
-                        f"Giving up."
+                # If this is not the last attempt, wait and continue to next iteration
+                if self._reconnect_attempts < self._config.reconnect_attempts > 0:
+                    wait_time = self._config.reconnect_delay * (
+                        2**self._reconnect_attempts
+                    )  # Exponential backoff
+                    logger.info(
+                        "Redis operation retrying",
+                        extra={
+                            "event": "redis_retry",
+                            "operation": "connect",
+                            "wait_seconds": round(wait_time, 2),
+                            "attempts_left": self._config.reconnect_attempts
+                            - self._reconnect_attempts
+                            - 1,
+                        },
                     )
-                    raise
-
-                # Otherwise, rethrow to let the retry mechanism or caller handle it
-                raise
+                    await asyncio.sleep(wait_time)
+                else:
+                    logger.warning("No more retry attempts left for connection")
 
             except Exception as e:
                 # Handle non-Redis exceptions
@@ -295,7 +320,13 @@ class RedisCacheBackend(CacheBackend):
                 # For retry attempts after the first one, force a reconnection
                 if attempt > 0 and self._redis is not None:
                     logger.info(
-                        f"Retry attempt {attempt + 1}/{attempts_left}, reconnecting..."
+                        "Redis operation retrying",
+                        extra={
+                            "event": "redis_retry",
+                            "operation": operation_name,
+                            "wait_seconds": round(retry_delay, 2),
+                            "attempts_left": attempts_left - attempt - 1,
+                        },
                     )
                     try:
                         # Force cleanup of previous connection
@@ -316,21 +347,35 @@ class RedisCacheBackend(CacheBackend):
             except redis.ConnectionError as e:
                 # This is a candidate for retry
                 last_error = e
-                logger.warning(f"Redis connection error during {operation_name}: {e}")
+                logger.warning(
+                    "Redis connection error during operation",
+                    extra={
+                        "event": "redis_connect_error",
+                        "operation": operation_name,
+                        "error": str(e),
+                    },
+                )
 
                 # Reset the Redis connection for the next attempt
                 if self._redis is not None:
                     try:
                         await self._redis.aclose()
                     except Exception:
-                        pass  # Ignore errors during cleanup
-                    self._redis = None
+                        pass  # Ignore errors during cleanup of failed connection
+                    finally:
+                        self._redis = None
 
                 # If this is not the last attempt, wait and continue to next iteration
                 if attempt < attempts_left - 1:
                     wait_time = retry_delay * (2**attempt)  # Exponential backoff
                     logger.info(
-                        f"Retrying {operation_name} operation in {wait_time:.2f}s, {attempts_left - attempt - 1} attempts left"
+                        "Redis operation retrying",
+                        extra={
+                            "event": "redis_retry",
+                            "operation": operation_name,
+                            "wait_seconds": round(wait_time, 2),
+                            "attempts_left": attempts_left - attempt - 1,
+                        },
                     )
                     await asyncio.sleep(wait_time)
                 else:
@@ -338,18 +383,39 @@ class RedisCacheBackend(CacheBackend):
 
             except redis.RedisError as e:
                 # Other Redis errors are not retryable
-                logger.warning(f"Redis error during {operation_name}: {e}")
+                logger.warning(
+                    "Redis error during operation",
+                    extra={
+                        "event": "redis_error",
+                        "operation": operation_name,
+                        "error": str(e),
+                    },
+                )
                 last_error = e
                 break
 
             except Exception as e:
                 # Unexpected errors
-                logger.error(f"Unexpected error during {operation_name}: {e}")
+                logger.error(
+                    "Unexpected error during operation",
+                    extra={
+                        "event": "unexpected_error",
+                        "operation": operation_name,
+                        "error": str(e),
+                    },
+                )
                 last_error = e
                 break
 
         # If we got here, all attempts failed
-        logger.warning(f"All retry attempts failed for {operation_name}: {last_error}")
+        logger.warning(
+            f"All retry attempts failed for {operation_name}",
+            extra={
+                "event": "all_retries_failed",
+                "operation": operation_name,
+                "error": str(last_error),
+            },
+        )
         return None
 
     def _prefixed_key(self, key: str) -> str:

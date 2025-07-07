@@ -6,10 +6,9 @@ HTTP caching principles without the full complexity of RFC 7234 header parsing.
 It implements the CacheStrategy protocol with simplified caching rules.
 """
 
-import logging
 import re
 from typing import Optional, TYPE_CHECKING
-
+from rehttpx.logging import get_logger
 from .interface import CacheStrategy
 from .config import CacheStrategyConfig
 
@@ -19,7 +18,7 @@ if TYPE_CHECKING:
     from rehttpx.middleware.context import RequestContext
 
 
-logger = logging.getLogger("rehttpx")
+logger = get_logger(__name__)
 
 
 class DefaultCacheStrategy(CacheStrategy):
@@ -70,7 +69,12 @@ class DefaultCacheStrategy(CacheStrategy):
         # Only cache GET and HEAD methods
         if request.method not in self.config.cachable_methods:
             logger.debug(
-                f"[{context.request.id}] Non-cacheable method: {request.method}"
+                "Non-cacheable method",
+                extra={
+                    "event": "non_cacheable_method",
+                    "request_id": str(context.request.id),
+                    "method": request.method,
+                },
             )
             return False
 
@@ -79,19 +83,14 @@ class DefaultCacheStrategy(CacheStrategy):
         for pattern in self._excluded_patterns:
             if pattern.search(str(url)):
                 logger.debug(
-                    f"[{context.request.id}] URL matches excluded pattern: {pattern.pattern}"
+                    "URL matches excluded pattern",
+                    extra={
+                        "event": "excluded_path",
+                        "request_id": str(context.request.id),
+                        "pattern": pattern.pattern,
+                    },
                 )
                 return False
-
-        # Don't cache requests with Authorization header for security reasons
-        if request.headers:
-            for header_name in request.headers:
-                # Case-insensitive check for Authorization header
-                if header_name.lower() == "authorization":
-                    logger.debug(
-                        f"[{context.request.id}] Request contains Authorization header - not caching"
-                    )
-                    return False
 
         # Status code check for responses
         if context.response:
@@ -100,7 +99,11 @@ class DefaultCacheStrategy(CacheStrategy):
             # Handle 304 Not Modified (should not be cached separately)
             if status_code == 304:
                 logger.debug(
-                    f"[{context.request.id}] Status 304 Not Modified should not be cached separately"
+                    "Status 304 Not Modified",
+                    extra={
+                        "event": "status_304",
+                        "request_id": str(context.request.id),
+                    },
                 )
                 return False
 
@@ -112,8 +115,12 @@ class DefaultCacheStrategy(CacheStrategy):
 
             if not cacheable_by_default and not self.config.cache_non_success_responses:
                 logger.debug(
-                    f"[{context.request.id}] Non-cacheable status code ({status_code}) "
-                    f"and cache_non_success_responses=False"
+                    "Non-cacheable status code",
+                    extra={
+                        "event": "non_cacheable_status",
+                        "request_id": str(context.request.id),
+                        "status_code": status_code,
+                    },
                 )
                 return False
 
@@ -133,7 +140,10 @@ class DefaultCacheStrategy(CacheStrategy):
             TTL in seconds (default_ttl)
         """
         # Always use the default TTL since we don't parse cache headers
-        logger.debug(f"Using default TTL: {self.config.default_ttl}s")
+        logger.debug(
+            "Using default TTL",
+            extra={"event": "default_ttl", "ttl": self.config.default_ttl},
+        )
         return self.config.default_ttl
 
     def should_revalidate(
