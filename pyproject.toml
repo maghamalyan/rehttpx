@@ -14,15 +14,12 @@ dependencies = [
 redis = [
     "redis[hiredis]>=5.2.1",
 ]
-docs = [
-    "markdown-callouts>=0.4.0",
-    "markdown-include>=0.8.1",
-    "mkdocs-autorefs>=1.4.1",
-    "mkdocs-exclude>=1.0.2",
-    "mkdocs-material[imaging]>=9.6.11",
-    "mkdocs-minify-plugin>=0.8.0",
-    "mkdocstrings>=0.29.1",
-    "mkdocstrings-python>=1.16.10",
+test = [
+    "fastapi>=0.115.12",
+    "pytest-asyncio>=0.26.0",
+    "pytest-httpx>=0.35.0",
+    "redis>=5.2.1",
+    "uvicorn>=0.34.1",
 ]
 
 [dependency-groups]
@@ -33,6 +30,7 @@ dev = [
     "ruff>=0.11.5",
     "pydantic>=2.0.0",
     "dataclasses-json>=0.6.0",
+    "rehttpx-docs"
 ]
 
 [tool.pytest.ini_options]
@@ -48,3 +46,14 @@ python_version = "3.12"
 [[tool.mypy.overrides]]
 module = "tests.*"
 disallow_untyped_defs = false
+
+[tool.codespell]
+# https://mypy.readthedocs.io/en/stable/config_file.html
+# comma-separated list
+ignore-words-list = "infor,thead,stdio,nd,jupyter,lets,lite,uis,deque"
+# Exclude generated files and directories
+skip = "*.ambr,*.lock,*.ipynb,*.yaml,*.zlib,*.css.map,*.js.map"
+
+[tool.uv.sources]
+rehttpx = { workspace = true }
+rehttpx-docs = { path = "./docs", editable = true }

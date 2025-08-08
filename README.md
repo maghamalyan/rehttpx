@@ -1,51 +1,39 @@
-# ReHTTPX
+<picture class="github-only">
+  <source media="(prefers-color-scheme: light)" srcset="https://rehttpx.github.io/static/wordmark_dark.png">
+  <source media="(prefers-color-scheme: dark)" srcset="https://rehttpx.github.io/static/wordmark_light.png">
+  <!-- Add actual logo URLs once available -->
+  <img alt="ReHTTPX Logo" src="https://rehttpx.github.io/static/wordmark_dark.png" width="80%">
+</picture>
 
-<div align="center">
-
-[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
-[![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-
+<div>
+<br>
 </div>
 
-A modern, async-first HTTP client library built on [httpx](https://www.python-httpx.org/) with middleware architecture, resilience features, and comprehensive error handling.
+[![Version](https://img.shields.io/pypi/v/rehttpx.svg)](https://pypi.org/project/rehttpx/)
+[![Downloads](https://static.pepy.tech/badge/rehttpx/month)](https://pepy.tech/project/rehttpx)
+[![Open Issues](https://img.shields.io/github/issues-raw/maghamalyan/rehttpx)](https://github.com/maghamalyan/rehttpx/issues)
+[![Docs](https://img.shields.io/badge/docs-latest-blue)](https://rehttpx.github.io/)
 
-## Features
-
-- 🚀 **Modern Async Foundation**: Built on httpx with full async/await support
-- 🧩 **Middleware Architecture**: Flexible request/response processing pipeline
-- 🔄 **Retries**: Configurable retry behavior with backoff and jitter
-- 🔒 **Circuit Breaking**: Prevent cascading failures when services are down
-- 📦 **Caching**: Efficient response caching with multiple backends (Memory, Redis)
-- ⏱ **Rate Limiting**: Client-side throttling to respect API rate limits
-- 📊 **Metrics Collection**: Built-in metrics for monitoring and troubleshooting
-- 🛡 **Type Safety**: Fully typed with Pydantic models for configuration and responses
-- 🧠 **Smart Error Handling**: Rich error context and structured exceptions
+**ReHTTPX**: Your Production-Grade async Python HTTP client for robust API integrations. Built on `httpx`, it offers built-in resilience patterns (retries, circuit breakers), caching, rate limiting, metrics, seamless Pydantic validation, and a powerful middleware system, all designed for reliability and performance.
 
 ## Installation
 
 ```bash
-# Core installation
-pip install rehttpx
-
-# With Redis cache support
-pip install rehttpx[redis]
-
-# Development installation
-pip install rehttpx[dev]
-
-# Documentation tools
-pip install rehttpx[docs]
+pip install -U rehttpx
 ```
 
-## Quick Start
+## Documentation
 
-### Basic Usage
+For full details on features, configuration, and usage, please see the **[official documentation](https://rehttpx.github.io/)**.
+
+## Quick Start
 
 ```python
 import asyncio
 from rehttpx import AsyncHTTPClient, ClientConfig
 
 
+# Define your response model (optional but recommended)
 class Todo(BaseModel):
     id: int
     title: str
@@ -53,14 +41,10 @@ class Todo(BaseModel):
     userId: int
 
 
-async def fetch_todo(todo_id: int):
-    # Create client config with base URL
+async def main():
     config = ClientConfig(base_url="https://jsonplaceholder.typicode.com")
-
-    # Use client with context manager for proper resource cleanup
-    async with AsyncHTTPClient(config) as client:
-        # Make request with automatic model parsing
-        result = await client.get(f"/todos/{todo_id}", response_model=Todo)
+    async with Client(config=config) as client:
+        result = await client.get("/todos/1", response_model=Todo)
 
         # Handle result
         if result.error:
@@ -284,55 +268,33 @@ from rehttpx import AsyncHTTPClient, ClientConfig
 from rehttpx.middleware import Middleware
 import time
 
-class TimingMiddleware(Middleware):
-    """Custom middleware to track request timing"""
 
-    async def process_request(self, context: RequestContext) -> RequestContext:
-        context.custom_data["start_time"] = time.monotonic()
-        print(f"Starting request to: {context.request.url}")
-        return context
-
-    async def process_response(self, context: RequestContext) -> RequestContext:
-        start_time = context.custom_data.get("start_time", 0)
-        duration = time.monotonic() - start_time
-        print(f"Request completed in {duration:.3f}s")
-        return context
-
-# Use in client
-client = AsyncHTTPClient(
-    config=ClientConfig(base_url="https://api.example.com"),
-    override_middlewares=[TimingMiddleware(), ...],  # Replace default middleware
-)
+if __name__ == "__main__":
+    asyncio.run(main())
 ```
 
-## Metrics Collection
+## Why ReHTTPX?
 
-ReHTTPX automatically collects various metrics related to request performance and resilience features, allowing you to monitor API interactions effectively. You can use built-in exporters or create your own.
+While Python has excellent HTTP clients like `requests`, `httpx`, and `aiohttp`, ReHTTPX focuses specifically on the challenges of building robust, production-ready API integrations:
 
-Key metrics include:
-*   Request timing (total duration, connection time, etc.)
-*   Success/failure counts and rates
-*   Retry attempts
-*   Cache hits/misses
-*   Rate limit events (throttled requests)
-*   Circuit breaker state changes (opened, closed, half-open)
+*   **Batteries Included Resilience**: Unlike `httpx` or `aiohttp` where you often build resilience patterns yourself, ReHTTPX provides configurable retries, circuit breaking, caching, and rate limiting out-of-the-box via middleware.
+*   **Integrated Configuration**: Manage base URLs, timeouts, headers, and middleware settings (retries, cache TTLs, etc.) in a single, type-safe `ClientConfig` object.
+*   **Simplified Pydantic Workflow**: Directly specify Pydantic models for request/response validation without extra boilerplate.
+*   **Developer Experience**: Aims for a streamlined experience for common API interaction patterns, reducing boilerplate code.
 
-Track API performance and reliability:
+If you're building applications that heavily rely on integrating with multiple external or internal APIs, ReHTTPX provides the tools to do so reliably and efficiently.
 
-```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-from rehttpx.metrics import DictionaryExporter
+## Explore the Docs
 
-async def example():
-    config = ClientConfig(base_url="https://api.example.com")
+Dive deeper into specific areas of the documentation:
 
-    # Create metrics exporter
-    exporter = DictionaryExporter()
+*   **[Getting Started](https://rehttpx.github.io/getting_started/)**: Install the library and make your first request.
+*   **[Core Concepts](https://rehttpx.github.io/concepts/)**: Understand the fundamental ideas behind ReHTTPX.
+*   **[Guides](https://rehttpx.github.io/guides/)**: Learn how to use specific features like resilience, caching, and authentication.
+*   **[Cookbook](https://rehttpx.github.io/cookbook/)**: Find practical recipes for common tasks.
+*   **[API Reference](https://rehttpx.github.io/reference/)**: Browse the detailed API documentation.
 
-    async with AsyncHTTPClient(config, metrics_exporter=exporter) as client:
-        # Make some requests
-        await client.get("/api/endpoint1")
-        await client.get("/api/endpoint2")
+## Key Features
 
         # Export and analyze metrics
         metrics = await exporter.get_metrics()
@@ -477,16 +439,8 @@ mkdocs serve
 
 ## Contributing
 
-Contributions are welcome! Please feel free to submit a pull request.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add some amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-Please make sure your code passes all tests and linting checks.
+Contributions are welcome! Please see the [Contributing Guidelines](https://rehttpx.github.io/contributing/) in the documentation or `CONTRIBUTING.md` in the repository.
 
 ## License
 
-ReHTTPX is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
+ReHTTPX is licensed under the MIT License. See the [License](https://rehttpx.github.io/license/) file for details.

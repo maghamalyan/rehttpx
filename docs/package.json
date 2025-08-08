@@ -1,0 +1,18 @@
+{
+  "name": "docs",
+  "version": "1.0.0",
+  "license": "MIT",
+  "scripts": {
+    "build": "make vercel-build-docs"
+  },
+  "dependencies": {
+    "msgpack-lite": "^0.1.26",
+    "nock": "^14.0.1"
+  },
+  "devDependencies": {
+    "@tsconfig/recommended": "^1.0.8",
+    "@types/msgpack-lite": "^0.1.11",
+    "@types/nock": "^11.1.0",
+    "@types/node": "^22.13.1"
+  }
+}

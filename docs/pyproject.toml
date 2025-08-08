@@ -1,0 +1,74 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "rehttpx-docs"
+version = "0.0.1"
+description = "ReHTTPX docs"
+authors = []
+requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+dependencies = [
+    "aiohappyeyeballs==2.4.3",
+    "xxhash>=3.5.0,<4",
+    "black>=25.1.0,<26",
+]
+
+[dependency-groups]
+dev = [
+    "rehttpx-docs",
+]
+docs = [
+    "rehttpx",
+    "mkdocs",
+    "mkdocstrings",
+    "mkdocstrings-python",
+    "mkdocs-minify-plugin",
+    "mkdocs-rss-plugin",
+    "mkdocs-git-committers-plugin-2",
+    "mkdocs-material[imaging]",
+    "markdown-callouts",
+    "markdown-include",
+    "mkdocs-exclude",
+    "mkdocs-exclude-search",
+    "pygments-ansi-color",
+    "vcrpy",
+    "click",
+    "ruff",
+    "mkdocs-include-markdown-plugin>=7.1.6",
+]
+test = [
+    "rehttpx",
+    "redis",
+    "pyppeteer",
+    "autogen ; python_version >= '3.8' and python_version < '3.13'",
+    "pytest",
+    "pytest-check-links",
+]
+
+[tool.uv]
+package = false
+default-groups = ["docs","test",]
+
+[tool.uv.sources]
+rehttpx = { path = "../", editable = true }
+rehttpx-docs = { workspace = true }
+
+[tool.ruff.lint.per-file-ignores]
+"docs/*" = [
+    "E402", # allow imports to appear anywhere in docs
+    "F401", # allow "imported but unused" example code
+    "F811", # allow re-importing the same module, so that cells can stay independent
+    "F841", # allow assignments to variables that are never read -- it's example code
+    # The issues below should be cleaned up when there's time
+    "E722", # allow base imports in notebooks
+]
+
+[tool.codespell]
+# https://mypy.readthedocs.io/en/stable/config_file.html
+# comma-separated list
+ignore-words-list = "infor,thead,stdio,nd,jupyter,lets,lite,uis,deque"
+# Exclude generated files and directories
+skip = "*.ambr,*.lock,*.ipynb,*.yaml,*.zlib,*.css.map,*.js.map"
