@@ -14,428 +14,66 @@
 [![Open Issues](https://img.shields.io/github/issues-raw/maghamalyan/rehttpx)](https://github.com/maghamalyan/rehttpx/issues)
 [![Docs](https://img.shields.io/badge/docs-latest-blue)](https://rehttpx.github.io/)
 
-**ReHTTPX**: Your Production-Grade async Python HTTP client for robust API integrations. Built on `httpx`, it offers built-in resilience patterns (retries, circuit breakers), caching, rate limiting, metrics, seamless Pydantic validation, and a powerful middleware system, all designed for reliability and performance.
+## Overview
+ReHTTPX is an async-first HTTP client for Python, built on httpx and focused on production-grade API integrations. It provides out-of-the-box resilience (retries, rate limiting, caching), an extensible middleware pipeline, and intelligent serialization. ReHTTPX is async-only.
+
+## Key Features
+- Async-only and built on httpx
+- Resilience out of the box: retries (backoff + jitter), rate limiting, caching
+- Clean middleware pipeline for cross-cutting concerns
+- Pydantic-friendly serialization/deserialization helpers
+- URL templating via `url_params`
+- Auth helpers (Bearer token, API key)
+
+## Benefits
+- Reduce boilerplate for common API client patterns
+- Greater reliability under transient failures (automatic retries with backoff and jitter)
+- Protect services and stay within quotas with token-bucket rate limiting
+- Faster repeat calls with optional caching
+- Familiar httpx surface area for easy adoption
 
 ## Installation
-
 ```bash
 pip install -U rehttpx
 ```
 
-## Documentation
+## Getting Started
 
-For full details on features, configuration, and usage, please see the **[official documentation](https://rehttpx.github.io/)**.
-
-## Quick Start
+Minimal request (convenience API):
 
 ```python
 import asyncio
-from rehttpx import AsyncHTTPClient, ClientConfig
-
-
-# Define your response model (optional but recommended)
-class Todo(BaseModel):
-    id: int
-    title: str
-    completed: bool
-    userId: int
-
+from rehttpx import get
 
 async def main():
-    config = ClientConfig(base_url="https://jsonplaceholder.typicode.com")
-    async with Client(config=config) as client:
-        result = await client.get("/todos/1", response_model=Todo)
+    resp = await get("https://httpbin.org/get")
+    print(resp.status_code)
 
-        # Handle result
-        if result.error:
-            print(f"Error: {result.error}")
-            return None
-
-        todo = result.data
-        print(f"Todo #{todo.id}: {todo.title}")
-        print(f"Completed: {todo.completed}")
-        print(f"Request took: {result.metrics.total_duration_ms:.2f}ms")
-
-        return todo
-
-
-# Run the example
-asyncio.run(fetch_todo(1))
+asyncio.run(main())
 ```
 
-### Request with Resilience Features
+Using a client with base_url and URL templating:
 
 ```python
-from rehttpx import AsyncHTTPClient, ClientConfig, CacheConfig
-from rehttpx.auth import BearerAuth
+import asyncio
+from rehttpx import ReClient
 
+async def main():
+    async with ReClient(base_url="https://api.example.com") as client:
+        r = await client.get("/users/{id}", url_params={"id": 123})
+        print(r.status_code)
 
-class WeatherResponse(BaseModel):
-    location: str
-    temperature: float
-    feels_like: float
-    humidity: int
-    wind_speed: float
-    conditions: str
-
-
-async def get_weather(city: str, api_key: str):
-    # Configure the client with resilience features
-    config = ClientConfig(
-        base_url="https://api.weather.example.com",
-        # Authentication
-        auth=BearerAuth(token=SecretStr(api_key)),
-
-        # Retry logic for transient failures
-        retry=RetryConfig(
-            max_retries=3,
-            retry_statuses=[429, 500, 502, 503, 504],
-            backoff_factor=0.5,
-            jitter_ratio=0.1,
-        ),
-
-        # Response caching for performance
-        cache=CacheConfig(
-            enabled=True,
-            default_ttl=300,  # Cache responses for 5 minutes
-            backend={"backend_type": "memory", "max_size": 100},
-        ),
-    )
-
-    async with AsyncHTTPClient(config) as client:
-        # Query params are passed as a dictionary
-        result = await client.get(
-            "/current",
-            params={"city": city},
-            response_model=WeatherResponse
-        )
-
-        if result.error:
-            print(f"Failed to get weather: {result.error}")
-            return None
-
-        weather = result.data
-        print(f"Weather in {weather.location}: {weather.conditions}")
-        print(f"Temperature: {weather.temperature}°C (feels like {weather.feels_like}°C)")
-        print(f"Humidity: {weather.humidity}%")
-        print(f"Wind speed: {weather.wind_speed} m/s")
-
-        # Access cache hit information from metrics
-        if result.metrics.was_cached:
-            print("Results from cache")
-
-        return weather
+asyncio.run(main())
 ```
 
-## Key Components
-
-### Client Configuration
-
-Configure the client with various options using Pydantic models:
-
-```python
-from rehttpx import ClientConfig, CacheConfig
-from rehttpx.auth import BasicAuth, BearerAuth
-
-config = ClientConfig(
-    base_url=HttpUrl("https://api.example.com"),
-
-    # Default timeout settings for all requests (can be overridden per-request)
-    timeout=TimeoutConfig(
-        connect=5.0,  # Connection timeout
-        read=15.0,  # Read timeout
-        write=15.0,  # Write timeout
-        pool=5.0  # Pool timeout
-    ),
-
-    # Authentication (Basic or Bearer shown)
-    # auth=BasicAuth(username="user", password=SecretStr("pass")),
-    auth=BearerAuth(token=SecretStr("your-api-token")),
-
-    # Automatic retries on specific errors/statuses
-    retry=RetryConfig(
-        max_retries=3,
-        retry_statuses=[429, 500, 502, 503, 504],
-        backoff_factor=0.5,
-        jitter_ratio=0.1,
-        retry_on_timeout=True  # Retry on timeouts as well
-    ),
-
-    # Client-side rate limiting
-    rate_limit=RateLimitConfig(
-        calls_per_second=10,
-        max_burst=20,  # Allow bursts up to 20 requests
-        scope="host",  # Limit per target host (or "client")
-        raise_on_limit=False  # Wait if limit hit (or True to raise RateLimitError)
-    ),
-
-    # Response Caching (in-memory example)
-    cache=CacheConfig(
-        enabled=True,
-        default_ttl=300,  # Cache responses for 5 minutes by default
-        backend={"backend_type": "memory", "max_size": 100}  # Or use RedisCacheOptions
-    ),
-
-    # TLS Configuration
-    tls=TLSConfig(
-        verify=True,  # Set to False to disable SSL verification (not recommended)
-        # cert=('/path/to/client.crt', '/path/to/client.key')
-    )
-)
-```
-
-### Error Handling
-
-ReHTTPX provides two approaches to error handling:
-
-#### Exception-based (Default)
-
-By default (`raise_for_status=True` in `ClientConfig`), the client raises exceptions derived from `HTTPError` for failed requests. You can catch the base `HTTPError` or specific subclasses for granular control.
-
-```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-from rehttpx.errors import (
-    HTTPError, NotFoundError, ServerError, RateLimitError, ValidationError,
-    RequestTimeoutError, ConnectTimeoutError, CircuitBreakerOpenError
-)
-
-async def example():
-    config = ClientConfig(base_url="https://api.example.com")
-
-    async with AsyncHTTPClient(config) as client:
-        try:
-            result = await client.get("/users/123")
-            # Process successful response
-        except NotFoundError as e:
-            print(f"User not found: {e.request.url}")
-        except RequestTimeoutError as e:
-            print(f"Request timed out: {e.message}")
-        except RateLimitError as e:
-            print(f"Rate limit hit. Wait for {e.wait_time:.2f}s. Bucket: {e.bucket_name}")
-        except CircuitBreakerOpenError as e:
-            print(f"Circuit breaker is open. Failing fast. Wait {e.retry_after:.2f}s.")
-        except ServerError as e:
-            print(f"Server error {e.status_code} for {e.request.url}")
-        except ValidationError as e:
-            print(f"Response validation failed: {e}")
-        except HTTPError as e:
-            # Catch any other HTTP-related errors
-            print(f"An HTTP error occurred: {e}")
-        except Exception as e:
-            # Catch non-HTTP errors
-            print(f"An unexpected error occurred: {e}")
-```
-
-Key specific exceptions include:
-*   `TimeoutError` subclasses (`ConnectTimeoutError`, `ReadTimeoutError`, `WriteTimeoutError`, `PoolTimeoutError`, `RequestTimeoutError`)
-*   `NetworkError` subclasses (`ConnectError`, etc.)
-*   HTTP Status Code errors (`ClientError`, `ServerError`, and specific ones like `BadRequestError`, `NotFoundError`, `InternalServerError`)
-*   Middleware errors (`RateLimitError`, `CircuitBreakerOpenError`)
-*   Validation errors (`ValidationError`)
-
-#### Result Object (`raise_for_status=False`)
-
-Set `raise_for_status=False` in `ClientConfig` to prevent exceptions. Instead, check the `result.error` attribute.
-
-```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-
-async def example():
-    config = ClientConfig(
-        base_url="https://api.example.com",
-        raise_for_status=False  # Don't raise exceptions
-    )
-
-    async with AsyncHTTPClient(config) as client:
-        result = await client.get("/users/123")
-
-        if result.error:
-            error_type = type(result.error).__name__
-            print(f"Error occurred: {error_type} - {result.error}")
-            return
-
-        # Process successful response
-        user = result.response.json()
-        print(f"User: {user['name']}")
-```
-
-### Middleware Architecture
-
-ReHTTPX uses a middleware pipeline for request/response processing:
-
-```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-from rehttpx.middleware import Middleware
-import time
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-
-## Why ReHTTPX?
-
-While Python has excellent HTTP clients like `requests`, `httpx`, and `aiohttp`, ReHTTPX focuses specifically on the challenges of building robust, production-ready API integrations:
-
-*   **Batteries Included Resilience**: Unlike `httpx` or `aiohttp` where you often build resilience patterns yourself, ReHTTPX provides configurable retries, circuit breaking, caching, and rate limiting out-of-the-box via middleware.
-*   **Integrated Configuration**: Manage base URLs, timeouts, headers, and middleware settings (retries, cache TTLs, etc.) in a single, type-safe `ClientConfig` object.
-*   **Simplified Pydantic Workflow**: Directly specify Pydantic models for request/response validation without extra boilerplate.
-*   **Developer Experience**: Aims for a streamlined experience for common API interaction patterns, reducing boilerplate code.
-
-If you're building applications that heavily rely on integrating with multiple external or internal APIs, ReHTTPX provides the tools to do so reliably and efficiently.
-
-## Explore the Docs
-
-Dive deeper into specific areas of the documentation:
-
-*   **[Getting Started](https://rehttpx.github.io/getting_started/)**: Install the library and make your first request.
-*   **[Core Concepts](https://rehttpx.github.io/concepts/)**: Understand the fundamental ideas behind ReHTTPX.
-*   **[Guides](https://rehttpx.github.io/guides/)**: Learn how to use specific features like resilience, caching, and authentication.
-*   **[Cookbook](https://rehttpx.github.io/cookbook/)**: Find practical recipes for common tasks.
-*   **[API Reference](https://rehttpx.github.io/reference/)**: Browse the detailed API documentation.
-
-## Key Features
-
-        # Export and analyze metrics
-        metrics = await exporter.get_metrics()
-
-        print(f"Total requests: {metrics['total_requests']}")
-        print(f"Successful requests: {metrics['successful_requests']}")
-        print(f"Success rate: {metrics['success_rate']:.2%}")
-        print(f"Average response time: {metrics['durations'].get('avg_ms', 0):.2f}ms")
-
-        # Middleware metrics
-        middleware_metrics = metrics['middleware']
-        print(f"Cache hits: {middleware_metrics.get('cache_hits', 0)}")
-        print(f"Retry attempts: {middleware_metrics.get('retry_attempts', 0)}")
-```
-
-## Advanced Features
-
-### Redis Caching
-
-For distributed environments, use Redis for caching:
-
-```python
-from rehttpx import AsyncHTTPClient, ClientConfig, RedisCacheBackendConfig, CacheConfig
-
-# Configure Redis cache
-config = ClientConfig(
-    base_url="https://api.example.com",
-    cache=CacheConfig(
-        enabled=True,
-        default_ttl=300,  # 5 minutes
-        backend=RedisCacheBackendConfig(
-            host="localhost",
-            port=6379,
-            password="optional_password",
-            db=0,
-            key_prefix="myapp:",
-            socket_timeout=2.0,
-        ),
-    ),
-)
-
-client = AsyncHTTPClient(config)
-```
-
-### HTTP Methods
-
-The client supports all standard HTTP methods with consistent interfaces:
-
-```python
-# GET request
-result = await client.get("/users")
-
-# POST request with JSON data
-user = {"name": "John", "email": "john@example.com"}
-result = await client.post("/users", json=user)
-
-# POST with form data
-result = await client.post("/upload", data={"name": "file1"}, files={"file": open("image.png", "rb")})
-
-# PUT request
-result = await client.put("/users/123", json={"name": "Updated Name"})
-
-# PATCH request
-result = await client.patch("/users/123", json={"status": "active"})
-
-# DELETE request
-result = await client.delete("/users/123")
-
-# HEAD request
-result = await client.head("/status")
-
-# OPTIONS request
-result = await client.options("/users")
-```
-
-### Request Context
-
-Access and manipulate the request context to pass data between middleware:
-
-```python
-from rehttpx import AsyncHTTPClient, ClientConfig
-from rehttpx.middleware import Middleware
-import uuid
-
-class TracingMiddleware(Middleware):
-    async def process_request(self, context: RequestContext) -> RequestContext:
-        # Add tracing headers to the request
-        trace_id = str(uuid.uuid4())
-        context.request.headers["X-Trace-ID"] = trace_id
-
-        # Store in custom data for other middleware to access
-        context.custom_data["trace_id"] = trace_id
-        return context
-
-    async def process_response(self, context: RequestContext) -> RequestContext:
-        # Log with trace ID
-        trace_id = context.custom_data.get("trace_id", "unknown")
-        print(f"[{trace_id}] Response received: {context.response.status_code}")
-        return context
-```
+## Compatibility with httpx
+- Built on httpx; `ReClient` mirrors most `httpx.AsyncClient` parameters.
+- Responses wrap `httpx.Response` for familiar methods like `.json()`.
+- Async-only API; plus convenience features like `url_params` and model-aware serialization.
 
 ## Documentation
-
-Comprehensive documentation is available at [docs.rehttpx.io](https://docs.rehttpx.io).
-
-## Development
-
-### Setup Development Environment
-
-```bash
-# Clone the repository
-git clone https://github.com/mishaaghamalyan/rehttpx.git
-cd rehttpx
-
-# Create and activate virtual environment
-python -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
-
-# Install development dependencies
-pip install -e ".[dev,docs]"
-```
-
-### Run Tests
-
-```bash
-# Run all tests
-pytest
-
-# Run specific test file
-pytest tests/rehttpx/test_client.py
-
-# Run with coverage
-pytest --cov=rehttpx tests/
-```
-
-### Build Documentation
-
-```bash
-# Build and serve documentation locally
-mkdocs serve
-```
+For usage, guides, and API details, see the full documentation:
+https://rehttpx.github.io/
 
 ## Contributing
 
